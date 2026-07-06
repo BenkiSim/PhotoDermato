@@ -1,0 +1,10 @@
+# Un tag par ligne.
+# Les lignes vides et celles commençant par # sont ignorées.
+# Ce fichier est relu à chaque nouvelle session : pas besoin de redémarrer
+# l'application après une modification.
+consultation
+suivi
+pre-operatoire
+post-operatoire
+biopsie
+dermoscopie

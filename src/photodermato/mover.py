@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import logging
+import shutil
+import unicodedata
+from datetime import datetime
+from pathlib import Path
+from typing import Iterable
+
+logger = logging.getLogger(__name__)
+
+
+def sanitize_component(value: str) -> str:
+    """Ne conserve que les caractères alphanumériques ASCII (les accents
+    sont translittérés avant filtrage), pour un nom de dossier/fichier sûr
+    sur tous les systèmes de fichiers cibles (Windows/Linux/macOS)."""
+    normalized = unicodedata.normalize("NFKD", value)
+    ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
+    return "".join(ch for ch in ascii_only if ch.isalnum())
+
+
+def build_folder_name(ipp: str, tags: Iterable[str], date: datetime) -> str:
+    parts = [sanitize_component(ipp)]
+    for tag in tags:
+        cleaned = sanitize_component(tag)
+        if cleaned:
+            parts.append(cleaned)
+    parts.append(date.strftime("%Y%m%d"))
+    return "_".join(parts)
+
+
+def _unique_destination(dest_dir: Path, filename: str) -> Path:
+    target = dest_dir / filename
+    if not target.exists():
+        return target
+    stem, suffix = Path(filename).stem, Path(filename).suffix
+    counter = 1
+    while True:
+        candidate = dest_dir / f"{stem}_{counter}{suffix}"
+        if not candidate.exists():
+            return candidate
+        counter += 1
+
+
+def move_session(photo_paths: list[Path], dest_dir: Path) -> bool:
+    """Déplace (jamais copie) les photos vers dest_dir. Si la destination
+    est inaccessible (disque non monté, réseau coupé...), n'effectue aucun
+    déplacement et renvoie False : les photos restent dans le dossier
+    entrant, ni supprimées ni dupliquées, pour un nouvel essai ultérieur."""
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.error("Dossier partagé inaccessible, session conservée dans le dossier entrant : %s", exc)
+        return False
+
+    moved: list[Path] = []
+    try:
+        for path in photo_paths:
+            if not path.exists():
+                logger.warning("Photo introuvable au moment du déplacement (déjà traitée ?) : %s", path)
+                continue
+            target = _unique_destination(dest_dir, path.name)
+            shutil.move(str(path), str(target))
+            moved.append(target)
+        logger.info("Session déplacée vers %s (%d photo(s)).", dest_dir, len(moved))
+        return True
+    except OSError as exc:
+        logger.error(
+            "Échec du déplacement vers %s après %d photo(s) déplacée(s) : %s", dest_dir, len(moved), exc
+        )
+        return False

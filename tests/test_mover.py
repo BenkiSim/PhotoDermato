@@ -1,0 +1,74 @@
+from datetime import datetime
+from pathlib import Path
+
+from photodermato import mover
+
+
+def test_sanitize_component_strips_non_alnum_and_accents():
+    assert mover.sanitize_component("pré-opératoire!") == "preoperatoire"
+    assert mover.sanitize_component("post_op #2") == "postop2"
+    assert mover.sanitize_component("") == ""
+
+
+def test_build_folder_name_basic():
+    name = mover.build_folder_name("123456", ["consultation", "suivi"], datetime(2026, 7, 6))
+    assert name == "123456_consultation_suivi_20260706"
+
+
+def test_build_folder_name_sanitizes_tags_and_drops_empty_ones():
+    name = mover.build_folder_name("123456", ["pré-op", "!!!", "biopsie"], datetime(2026, 1, 2))
+    assert name == "123456_preop_biopsie_20260102"
+
+
+def test_move_session_moves_files(tmp_path: Path):
+    src_dir = tmp_path / "incoming"
+    src_dir.mkdir()
+    f1 = src_dir / "a.jpg"
+    f2 = src_dir / "b.jpg"
+    f1.write_bytes(b"one")
+    f2.write_bytes(b"two")
+
+    dest_dir = tmp_path / "partage" / "123456_consultation_20260706"
+    ok = mover.move_session([f1, f2], dest_dir)
+
+    assert ok is True
+    assert not f1.exists()
+    assert not f2.exists()
+    assert (dest_dir / "a.jpg").read_bytes() == b"one"
+    assert (dest_dir / "b.jpg").read_bytes() == b"two"
+
+
+def test_move_session_handles_name_collision(tmp_path: Path):
+    src_dir = tmp_path / "incoming"
+    src_dir.mkdir()
+    f1 = src_dir / "a.jpg"
+    f1.write_bytes(b"first")
+
+    dest_dir = tmp_path / "partage" / "session1"
+    dest_dir.mkdir(parents=True)
+    (dest_dir / "a.jpg").write_bytes(b"already-there")
+
+    ok = mover.move_session([f1], dest_dir)
+
+    assert ok is True
+    assert (dest_dir / "a.jpg").read_bytes() == b"already-there"
+    assert (dest_dir / "a_1.jpg").read_bytes() == b"first"
+
+
+def test_move_session_returns_false_and_keeps_files_when_dest_unavailable(tmp_path: Path):
+    src_dir = tmp_path / "incoming"
+    src_dir.mkdir()
+    f1 = src_dir / "a.jpg"
+    f1.write_bytes(b"data")
+
+    # Un fichier existant à la place du dossier de destination attendu fait
+    # échouer mkdir(), simulant un dossier partagé inaccessible.
+    blocking_file = tmp_path / "partage"
+    blocking_file.write_text("not a directory")
+    dest_dir = blocking_file / "123456_20260706"
+
+    ok = mover.move_session([f1], dest_dir)
+
+    assert ok is False
+    assert f1.exists()
+    assert f1.read_bytes() == b"data"
