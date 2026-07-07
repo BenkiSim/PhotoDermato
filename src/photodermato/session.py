@@ -49,10 +49,14 @@ class _OpenGroup:
         self.photos: list[Photo] = []
         self.ipp: Optional[str] = None
         self.last_activity: float = time.time()
+        self.last_capture_dt: Optional[datetime] = None
 
     def add(self, photo: Photo, ipp_candidate: Optional[str]) -> None:
         self.photos.append(photo)
         self.last_activity = time.time()
+        if photo.capture_dt is not None:
+            if self.last_capture_dt is None or photo.capture_dt > self.last_capture_dt:
+                self.last_capture_dt = photo.capture_dt
         if self.ipp is None and ipp_candidate is not None:
             self.ipp = ipp_candidate
 
@@ -67,7 +71,14 @@ class SessionManager:
     - dès qu'une étiquette (code-barre) est identifiée et correspond à un
       IPP différent de celui de la session en cours (ou que la session en
       cours n'a pas encore d'IPP), la session en cours est clôturée
-      immédiatement et une nouvelle session démarre avec cette photo.
+      immédiatement et une nouvelle session démarre avec cette photo ;
+    - dès que l'écart entre les dates de prise de vue (EXIF) de deux photos
+      consécutives dépasse `session_window_minutes`, la session est
+      également clôturée, même sans étiquette relue avec succès. Ce
+      deuxième critère couvre le cas d'un import groupé (rattrapage après
+      coupure, transfert manuel) où de nombreuses photos de patients
+      différents arrivent d'un coup : sans lui, une étiquette mal lue
+      (angle, flou) empêcherait toute séparation entre deux patients.
 
     Thread-safe : `add_photo` est appelé depuis le thread de surveillance,
     et les sessions terminées sont poussées dans `ready_queue`, consommée
@@ -87,14 +98,23 @@ class SessionManager:
         photo = Photo(path=path, capture_dt=capture_dt)
 
         with self._lock:
-            if ipp_candidate is not None and self._group is not None and self._group.photos:
-                if self._group.ipp is None or self._group.ipp != ipp_candidate:
-                    self._finalize_locked()
+            if self._group is not None and self._group.photos and self._should_split(photo, ipp_candidate):
+                self._finalize_locked()
 
             if self._group is None:
                 self._group = _OpenGroup()
 
             self._group.add(photo, ipp_candidate)
+
+    def _should_split(self, photo: Photo, ipp_candidate: Optional[str]) -> bool:
+        group = self._group
+        if ipp_candidate is not None and (group.ipp is None or group.ipp != ipp_candidate):
+            return True
+        if photo.capture_dt is not None and group.last_capture_dt is not None:
+            gap_minutes = abs((photo.capture_dt - group.last_capture_dt).total_seconds()) / 60
+            if gap_minutes > self.config.session_window_minutes:
+                return True
+        return False
 
     def check_timeout(self) -> None:
         with self._lock:

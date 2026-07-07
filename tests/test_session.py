@@ -86,6 +86,55 @@ def test_unlabeled_photos_are_closed_out_when_a_label_arrives(tmp_path, make_pla
     assert len(labeled_session.photos) == 1
 
 
+def test_large_capture_time_gap_splits_session_even_without_new_label(
+    tmp_path, make_barcode_photo, make_plain_photo
+):
+    # Simule un import groupé où l'étiquette du patient suivant est mal lue
+    # (angle, flou) : sans le critère d'écart de temps EXIF, ces deux photos
+    # se retrouveraient mélangées dans la même session.
+    config = make_config(tmp_path, session_window_minutes=15)
+    ready_queue: "queue.Queue" = queue.Queue()
+    manager = SessionManager(config, ready_queue)
+
+    first_patient_photo = make_barcode_photo(
+        "111111", filename="patientA.jpg", capture_dt=datetime(2026, 3, 1, 9, 0, 0)
+    )
+    # Étiquette du patient B non fournie/illisible : juste une photo clinique,
+    # mais prise 5 heures plus tard.
+    second_patient_photo = make_plain_photo(
+        filename="patientB.jpg", capture_dt=datetime(2026, 3, 1, 14, 0, 0)
+    )
+
+    manager.add_photo(first_patient_photo)
+    manager.add_photo(second_patient_photo)
+
+    first_session = ready_queue.get_nowait()
+    assert first_session.ipp == "111111"
+    assert len(first_session.photos) == 1
+
+    manager.flush()
+    second_session = ready_queue.get_nowait()
+    assert second_session.ipp is None
+    assert len(second_session.photos) == 1
+
+
+def test_small_capture_time_gap_keeps_same_session(tmp_path, make_barcode_photo, make_plain_photo):
+    config = make_config(tmp_path, session_window_minutes=15)
+    ready_queue: "queue.Queue" = queue.Queue()
+    manager = SessionManager(config, ready_queue)
+
+    label = make_barcode_photo("222222", filename="label.jpg", capture_dt=datetime(2026, 3, 1, 9, 0, 0))
+    clinical = make_plain_photo(filename="c1.jpg", capture_dt=datetime(2026, 3, 1, 9, 10, 0))
+
+    manager.add_photo(label)
+    manager.add_photo(clinical)
+    manager.flush()
+
+    session = ready_queue.get_nowait()
+    assert session.ipp == "222222"
+    assert len(session.photos) == 2
+
+
 def test_check_timeout_closes_session_after_inactivity(tmp_path, make_barcode_photo):
     config = make_config(tmp_path, session_window_minutes=0)  # se ferme au 1er check
     ready_queue: "queue.Queue" = queue.Queue()

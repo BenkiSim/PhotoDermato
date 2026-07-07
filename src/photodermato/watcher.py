@@ -2,12 +2,29 @@ from __future__ import annotations
 
 import logging
 import threading
+from datetime import datetime
 from pathlib import Path
 
+from . import exif_utils
 from .config import Config
 from .session import SessionManager
 
 logger = logging.getLogger(__name__)
+
+
+def _capture_order_key(path: Path) -> datetime:
+    """Date de prise de vue (EXIF) si disponible, sinon date de modification
+    du fichier. Utilisée pour traiter les photos dans leur ordre réel de
+    prise de vue plutôt que dans leur ordre d'arrivée sur le disque : les
+    deux peuvent diverger lors d'un import groupé (rattrapage après coupure,
+    transfert manuel de plusieurs patients à la fois)."""
+    dt = exif_utils.get_capture_datetime(path)
+    if dt is not None:
+        return dt
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime)
+    except OSError:
+        return datetime.max
 
 
 class Watcher:
@@ -73,6 +90,7 @@ class Watcher:
             logger.error("Impossible de lister le dossier entrant %s : %s", incoming, exc)
             return
 
+        newly_stable: list[Path] = []
         for path in sorted(candidates, key=lambda p: p.stat().st_mtime):
             if path in self._known_files:
                 continue
@@ -88,7 +106,13 @@ class Watcher:
             if stable_count >= self.config.stability_checks:
                 del self._pending[path]
                 self._known_files.add(path)
-                logger.debug("Nouvelle photo stable détectée : %s", path)
-                self.session_manager.add_photo(path)
+                newly_stable.append(path)
+
+        # Traitées dans l'ordre de prise de vue, pas d'arrivée sur le disque
+        # (cf. _capture_order_key), pour un regroupement en sessions correct
+        # même quand plusieurs patients arrivent d'un coup dans le désordre.
+        for path in sorted(newly_stable, key=_capture_order_key):
+            logger.debug("Nouvelle photo stable détectée : %s", path)
+            self.session_manager.add_photo(path)
 
         self.session_manager.check_timeout()
