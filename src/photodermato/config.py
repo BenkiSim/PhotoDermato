@@ -13,7 +13,6 @@ DEFAULTS: dict[str, Any] = {
     "shared_folder": "./partage",
     "unidentified_subfolder": "_non_identifiees",
     "ipp_regex": r"^(\d+)$",
-    "session_window_minutes": 15,
     "poll_interval_seconds": 5,
     "stability_checks": 2,
     "image_extensions": [".jpg", ".jpeg", ".png", ".bmp", ".tiff"],
@@ -29,7 +28,6 @@ class Config:
     shared_folder: Path
     unidentified_subfolder: str
     ipp_regex: str
-    session_window_minutes: int
     poll_interval_seconds: int
     stability_checks: int
     image_extensions: list[str]
@@ -72,7 +70,6 @@ def load_config(path: str | Path) -> Config:
         shared_folder=resolve(data["shared_folder"]),
         unidentified_subfolder=data["unidentified_subfolder"],
         ipp_regex=data["ipp_regex"],
-        session_window_minutes=int(data["session_window_minutes"]),
         poll_interval_seconds=int(data["poll_interval_seconds"]),
         stability_checks=int(data["stability_checks"]),
         image_extensions=[ext.lower() for ext in data["image_extensions"]],

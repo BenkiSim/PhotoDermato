@@ -20,10 +20,11 @@ DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%Y%m%d")
 
 
 class ConfirmationWindow(tk.Toplevel):
-    """Fenêtre de confirmation d'une session : vignettes, IPP, date, tags.
+    """Fenêtre de confirmation d'une session (sélection manuelle de photos
+    faite dans la fenêtre principale) : vignettes, IPP, date, tags.
 
     `on_resolved(action, session)` est appelé à la fermeture, avec
-    action = "validated" | "deferred" | "unidentified".
+    action = "validated" | "cancelled" | "unidentified".
     """
 
     def __init__(
@@ -42,7 +43,7 @@ class ConfirmationWindow(tk.Toplevel):
 
         self.title("Nouvelle session photo - PhotoDermato")
         self.geometry("860x680")
-        self.protocol("WM_DELETE_WINDOW", self._on_defer)
+        self.protocol("WM_DELETE_WINDOW", self._on_cancel)
 
         self._build_widgets()
         self.lift()
@@ -140,7 +141,7 @@ class ConfirmationWindow(tk.Toplevel):
         buttons = ttk.Frame(self, padding=10)
         buttons.pack(fill="x")
         ttk.Button(buttons, text="Valider et déplacer", command=self._on_validate).pack(side="left")
-        ttk.Button(buttons, text="Différer", command=self._on_defer).pack(side="left", padx=8)
+        ttk.Button(buttons, text="Annuler", command=self._on_cancel).pack(side="left", padx=8)
         ttk.Button(buttons, text="Classer en non identifié", command=self._on_unidentified).pack(side="right")
 
     def _load_thumbnail(self, path: Path) -> Optional[ImageTk.PhotoImage]:
@@ -216,9 +217,9 @@ class ConfirmationWindow(tk.Toplevel):
         self.destroy()
         self.on_resolved("validated", self.session)
 
-    def _on_defer(self) -> None:
+    def _on_cancel(self) -> None:
         self.destroy()
-        self.on_resolved("deferred", self.session)
+        self.on_resolved("cancelled", self.session)
 
     def _on_unidentified(self) -> None:
         if not messagebox.askyesno(

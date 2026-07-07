@@ -2,96 +2,218 @@ from __future__ import annotations
 
 import argparse
 import logging
-import queue
-import threading
+import os
+import subprocess
+import sys
 import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox, ttk
+from typing import Optional
+
+from PIL import Image, ImageOps, ImageTk
 
 from .config import load_config
 from .gui.confirmation_window import ConfirmationWindow
-from .gui.tray import TrayIcon
+from .incoming_scanner import IncomingScanner
 from .logging_config import setup_logging
-from .session import Session, SessionManager
-from .watcher import Watcher
+from .session import Session, build_session
 
 logger = logging.getLogger(__name__)
 
-POLL_QUEUE_MS = 500
+THUMBNAIL_SIZE = (140, 140)
+GRID_COLUMNS = 5
 
 
 class App:
+    """Fenêtre principale permanente : affiche en continu les photos du
+    dossier entrant, permet de les sélectionner à la souris et de créer une
+    session manuellement à partir de la sélection (aucun regroupement
+    automatique)."""
+
     def __init__(self, config_path: str):
         self.config = load_config(config_path)
         setup_logging(self.config)
+        self.config.incoming_folder.mkdir(parents=True, exist_ok=True)
 
-        self.ready_queue: "queue.Queue[Session]" = queue.Queue()
-        self.session_manager = SessionManager(self.config, self.ready_queue)
-        self.watcher = Watcher(self.config, self.session_manager)
-
-        self.deferred_sessions: list[Session] = []
-        self._current_window: ConfirmationWindow | None = None
+        self.scanner = IncomingScanner(
+            self.config.incoming_folder, self.config.image_extensions, self.config.stability_checks
+        )
+        self._ordered_paths: list[Path] = []
+        self._selected_vars: dict[Path, tk.IntVar] = {}
+        self._cells: dict[Path, ttk.Frame] = {}
+        self._thumbnail_refs: dict[Path, ImageTk.PhotoImage] = {}
+        self._current_dialog: Optional[ConfirmationWindow] = None
 
         self.root = tk.Tk()
-        self.root.withdraw()
-        self.root.title("PhotoDermato")
-        self.root.protocol("WM_DELETE_WINDOW", self.quit)
+        self.root.title("PhotoDermato — dossier entrant")
+        self.root.geometry("980x720")
 
-        self.tray = TrayIcon(
-            is_paused=lambda: self.watcher.is_paused,
-            on_toggle_pause=self._toggle_pause,
-            on_quit=self.quit,
-            list_deferred=self._deferred_labels,
-            on_resume_deferred=self._requeue_deferred,
-        )
+        self._build_widgets()
+        self._refresh_incoming()
 
     def run(self) -> None:
-        threading.Thread(target=self.watcher.run, daemon=True).start()
-        self.tray.start()
-        self.root.after(POLL_QUEUE_MS, self._poll_ready_sessions)
-        logger.info("PhotoDermato démarré.")
+        logger.info("PhotoDermato démarré (tri manuel).")
         self.root.mainloop()
 
-    def quit(self) -> None:
-        logger.info("Arrêt demandé.")
-        self.watcher.stop()
-        self.tray.stop()
-        self.root.quit()
+    # -- construction -------------------------------------------------
+    def _build_widgets(self) -> None:
+        toolbar = ttk.Frame(self.root, padding=8)
+        toolbar.pack(fill="x")
+        ttk.Button(toolbar, text="Ouvrir le dossier entrant", command=self._open_incoming_folder).pack(
+            side="left"
+        )
+        ttk.Button(toolbar, text="Ouvrir le dossier partagé", command=self._open_shared_folder).pack(
+            side="left", padx=8
+        )
 
-    def _toggle_pause(self) -> None:
-        if self.watcher.is_paused:
-            self.watcher.resume()
+        content = ttk.Frame(self.root)
+        content.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+
+        self._canvas = tk.Canvas(content, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(content, orient="vertical", command=self._canvas.yview)
+        self._grid_frame = ttk.Frame(self._canvas)
+        self._grid_frame.bind(
+            "<Configure>", lambda e: self._canvas.configure(scrollregion=self._canvas.bbox("all"))
+        )
+        self._canvas.create_window((0, 0), window=self._grid_frame, anchor="nw")
+        self._canvas.configure(yscrollcommand=scrollbar.set)
+        self._canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        self._empty_label = ttk.Label(
+            self._grid_frame, text="Aucune photo dans le dossier entrant pour le moment.", padding=20
+        )
+        self._empty_label.grid(row=0, column=0)
+
+        bottom = ttk.Frame(self.root, padding=8)
+        bottom.pack(fill="x")
+        self._selection_label = ttk.Label(bottom, text="0 photo(s) sélectionnée(s)")
+        self._selection_label.pack(side="left")
+        ttk.Button(
+            bottom,
+            text="Créer une session avec la sélection",
+            command=self._create_session_from_selection,
+        ).pack(side="right")
+
+    # -- dossiers -------------------------------------------------------
+    def _open_incoming_folder(self) -> None:
+        self._open_folder(self.config.incoming_folder)
+
+    def _open_shared_folder(self) -> None:
+        self._open_folder(self.config.shared_folder)
+
+    @staticmethod
+    def _open_folder(path: Path) -> None:
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            if sys.platform == "darwin":
+                subprocess.run(["open", str(path)], check=False)
+            elif sys.platform == "win32":
+                os.startfile(str(path))  # type: ignore[attr-defined]
+            else:
+                subprocess.run(["xdg-open", str(path)], check=False)
+        except OSError as exc:
+            logger.error("Impossible d'ouvrir le dossier %s : %s", path, exc)
+            messagebox.showerror("Erreur", f"Impossible d'ouvrir le dossier :\n{path}")
+
+    # -- rafraîchissement du dossier entrant -----------------------------
+    def _refresh_incoming(self) -> None:
+        try:
+            candidates = set(self.scanner.list_candidates())
+            new_paths = self.scanner.poll_new_stable_files()
+        except Exception:
+            logger.exception("Erreur pendant le rafraîchissement du dossier entrant.")
+            candidates, new_paths = set(), []
+
+        vanished = [p for p in self._ordered_paths if p not in candidates]
+        for path in vanished:
+            self._remove_thumbnail(path)
+
+        for path in new_paths:
+            self._add_thumbnail(path)
+
+        if vanished or new_paths:
+            self._relayout()
+
+        self.root.after(max(1, self.config.poll_interval_seconds) * 1000, self._refresh_incoming)
+
+    def _add_thumbnail(self, path: Path) -> None:
+        if path in self._selected_vars:
+            return
+        cell = ttk.Frame(self._grid_frame, padding=6, relief="groove", borderwidth=1)
+        var = tk.IntVar(value=0)
+        thumb = self._load_thumbnail(path)
+        if thumb is not None:
+            self._thumbnail_refs[path] = thumb
+            ttk.Label(cell, image=thumb).pack()
         else:
-            self.watcher.pause()
+            ttk.Label(cell, text="(illisible)", width=18, anchor="center").pack(ipady=50)
+        ttk.Checkbutton(cell, text=path.name, variable=var, command=self._update_selection_count).pack(
+            fill="x"
+        )
 
-    def _deferred_labels(self) -> list[tuple[str, Session]]:
-        return [
-            (f"IPP {session.ipp or 'inconnu'} - {len(session.photos)} photo(s)", session)
-            for session in self.deferred_sessions
-        ]
+        self._selected_vars[path] = var
+        self._cells[path] = cell
+        self._ordered_paths.append(path)
 
-    def _requeue_deferred(self, session: Session) -> None:
-        self.deferred_sessions = [s for s in self.deferred_sessions if s is not session]
-        self.ready_queue.put(session)
+    def _remove_thumbnail(self, path: Path) -> None:
+        cell = self._cells.pop(path, None)
+        if cell is not None:
+            cell.destroy()
+        self._selected_vars.pop(path, None)
+        self._thumbnail_refs.pop(path, None)
+        if path in self._ordered_paths:
+            self._ordered_paths.remove(path)
 
-    def _poll_ready_sessions(self) -> None:
-        if self._current_window is None:
-            try:
-                session = self.ready_queue.get_nowait()
-            except queue.Empty:
-                session = None
-            if session is not None:
-                self._open_confirmation(session)
-        self.root.after(POLL_QUEUE_MS, self._poll_ready_sessions)
+    def _relayout(self) -> None:
+        if self._ordered_paths:
+            self._empty_label.grid_remove()
+        else:
+            self._empty_label.grid()
+        for index, path in enumerate(self._ordered_paths):
+            row, col = divmod(index, GRID_COLUMNS)
+            self._cells[path].grid(row=row, column=col, padx=4, pady=4, sticky="n")
 
-    def _open_confirmation(self, session: Session) -> None:
-        self._current_window = ConfirmationWindow(
+    def _load_thumbnail(self, path: Path) -> Optional[ImageTk.PhotoImage]:
+        try:
+            with Image.open(path) as img:
+                img = ImageOps.exif_transpose(img)
+                img.thumbnail(THUMBNAIL_SIZE)
+                return ImageTk.PhotoImage(img)
+        except Exception as exc:
+            logger.warning("Impossible de générer la vignette pour %s : %s", path, exc)
+            return None
+
+    def _update_selection_count(self) -> None:
+        count = sum(1 for var in self._selected_vars.values() if var.get())
+        self._selection_label.config(text=f"{count} photo(s) sélectionnée(s)")
+
+    # -- création de session ----------------------------------------------
+    def _create_session_from_selection(self) -> None:
+        if self._current_dialog is not None:
+            messagebox.showinfo(
+                "Session en cours", "Terminez d'abord la fenêtre de session déjà ouverte.", parent=self.root
+            )
+            return
+        selected = [p for p in self._ordered_paths if self._selected_vars[p].get()]
+        if not selected:
+            messagebox.showinfo(
+                "Aucune sélection", "Cochez au moins une photo avant de créer une session.", parent=self.root
+            )
+            return
+
+        session = build_session(selected, self.config.ipp_regex)
+        self._current_dialog = ConfirmationWindow(
             self.root, session, self.config, on_resolved=self._on_session_resolved
         )
 
     def _on_session_resolved(self, action: str, session: Session) -> None:
-        self._current_window = None
-        if action == "deferred":
-            self.deferred_sessions.append(session)
-        self.tray.refresh()
+        self._current_dialog = None
+        if action in ("validated", "unidentified"):
+            for photo in session.photos:
+                self._remove_thumbnail(photo.path)
+            self._relayout()
+        self._update_selection_count()
 
 
 def main() -> None:
