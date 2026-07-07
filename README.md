@@ -20,7 +20,7 @@ séparément selon l'OS :
 - **Windows** : rien à faire, les DLL nécessaires sont incluses dans le
   paquet `pyzbar`.
 
-Python 3.10+ est requis.
+Python 3.9+ est requis.
 
 ## Installation
 
