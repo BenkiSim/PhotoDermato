@@ -10,6 +10,13 @@ logger = logging.getLogger(__name__)
 
 _DECODE_TIMEOUT_SECONDS = 10
 
+# Les photos de smartphone (12+ mégapixels) font planter certaines versions
+# de la bibliothèque native zbar (bug connu avec les grandes images). Un
+# code-barre reste parfaitement lisible à une résolution bien plus modeste :
+# on réduit l'image avant de la transmettre à zbar, ce qui élimine le
+# plantage à la source (en plus d'accélérer la lecture).
+_MAX_SCAN_DIMENSION = 1600
+
 
 def _decode_worker(path_str: str, result_queue: "multiprocessing.Queue") -> None:
     """Exécuté dans un processus séparé. La bibliothèque native zbar peut
@@ -24,6 +31,8 @@ def _decode_worker(path_str: str, result_queue: "multiprocessing.Queue") -> None
             img = ImageOps.exif_transpose(img)
             if img.mode != "L":
                 img = img.convert("L")
+            if max(img.width, img.height) > _MAX_SCAN_DIMENSION:
+                img.thumbnail((_MAX_SCAN_DIMENSION, _MAX_SCAN_DIMENSION), Image.LANCZOS)
             results = zbar_decode(img)
             texts = [r.data.decode("utf-8", errors="ignore") for r in results]
         result_queue.put(("ok", texts))
