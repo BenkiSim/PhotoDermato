@@ -12,13 +12,14 @@ import pytest
 
 class _Code128NoStartOptimization(barcode.codex.Code128):
     """python-barcode fusionne par défaut le symbole de démarrage avec la
-    première paire de chiffres (optimisation de taille). Ce raccourci n'est
-    pas décodé correctement par zbar/pyzbar : un contenu commençant par deux
-    chiffres identiques (ex: "999888") se retrouve tronqué à la lecture
-    (ex: "9888"). Ce n'est pas un bug de l'application (qui ne fait que lire
-    ce que zbar renvoie), mais un défaut de compatibilité entre l'encodeur
-    python-barcode et le décodeur zbar. On désactive ce raccourci ici pour
-    générer des images de test fidèles à un encodage Code128 standard."""
+    première paire de chiffres (optimisation de taille). Ce raccourci est mal
+    décodé aussi bien par zbar que par zxing-cpp : un contenu commençant par
+    deux chiffres identiques (ex: "999888") se retrouve tronqué à la lecture
+    (ex: "9888") avec les deux décodeurs. Ce n'est donc pas un bug de
+    l'application ni d'un décodeur en particulier, mais un Code128 non
+    conforme produit par cette optimisation de python-barcode. On la
+    désactive ici pour générer des images de test fidèles à un encodage
+    Code128 standard."""
 
     def _try_to_optimize(self, encoded: list[int]) -> list[int]:
         return encoded

@@ -10,22 +10,22 @@ logger = logging.getLogger(__name__)
 
 _DECODE_TIMEOUT_SECONDS = 10
 
-# Les photos de smartphone (12+ mégapixels) font planter certaines versions
-# de la bibliothèque native zbar (bug connu avec les grandes images). Un
-# code-barre reste parfaitement lisible à une résolution bien plus modeste :
-# on réduit l'image avant de la transmettre à zbar, ce qui élimine le
-# plantage à la source (en plus d'accélérer la lecture).
+# Les photos de smartphone (12+ mégapixels) peuvent ralentir la lecture des
+# décodeurs de code-barres. Un code-barre reste parfaitement lisible à une
+# résolution bien plus modeste : on réduit l'image avant de la transmettre,
+# ce qui accélère la lecture.
 _MAX_SCAN_DIMENSION = 1600
 
 
 def _decode_worker(path_str: str, result_queue: "multiprocessing.Queue") -> None:
-    """Exécuté dans un processus séparé. La bibliothèque native zbar peut
-    planter (SIGSEGV) sur certaines images ; isoler l'appel dans son propre
-    processus garantit qu'un tel plantage ne tue jamais l'application
-    principale, seulement cette tentative de lecture."""
+    """Exécuté dans un processus séparé, par précaution : un décodeur de
+    code-barres natif pourrait planter sur une image inattendue (déjà
+    observé avec zbar sur certaines photos macOS), et un tel plantage ne
+    doit jamais tuer l'application principale, seulement cette tentative de
+    lecture."""
     try:
+        import zxingcpp
         from PIL import Image, ImageOps
-        from pyzbar.pyzbar import decode as zbar_decode
 
         with Image.open(path_str) as img:
             img = ImageOps.exif_transpose(img)
@@ -33,8 +33,8 @@ def _decode_worker(path_str: str, result_queue: "multiprocessing.Queue") -> None
                 img = img.convert("L")
             if max(img.width, img.height) > _MAX_SCAN_DIMENSION:
                 img.thumbnail((_MAX_SCAN_DIMENSION, _MAX_SCAN_DIMENSION), Image.LANCZOS)
-            results = zbar_decode(img)
-            texts = [r.data.decode("utf-8", errors="ignore") for r in results]
+            results = zxingcpp.read_barcodes(img)
+            texts = [r.text for r in results]
         result_queue.put(("ok", texts))
     except Exception as exc:
         result_queue.put(("error", str(exc)))
@@ -42,7 +42,7 @@ def _decode_worker(path_str: str, result_queue: "multiprocessing.Queue") -> None
 
 def read_barcode_texts(path: Path) -> list[str]:
     """Lit tous les codes-barres présents sur l'image. Une photo illisible,
-    corrompue, ou qui fait planter le décodeur natif zbar, est journalisée
+    corrompue, ou qui fait planter le décodeur natif, est journalisée
     et traitée comme "aucun code-barre", sans jamais bloquer le traitement
     des autres photos ni l'application elle-même."""
     ctx = multiprocessing.get_context("spawn")

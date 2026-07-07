@@ -12,13 +12,11 @@ disque de l'ordinateur.
 
 ## Prérequis système
 
-`pyzbar` s'appuie sur la bibliothèque native `zbar`, qui doit être installée
-séparément selon l'OS :
-
-- **Linux (Debian/Ubuntu)** : `sudo apt install libzbar0`
-- **macOS** : `brew install zbar`
-- **Windows** : rien à faire, les DLL nécessaires sont incluses dans le
-  paquet `pyzbar`.
+Aucun. La lecture des codes-barres utilise `zxing-cpp`, qui embarque son
+propre décodeur (contrairement à `pyzbar`, utilisé dans une version
+précédente, qui dépendait de la bibliothèque système `zbar` — abandonnée
+après des plantages natifs observés sur de vraies photos de smartphone en
+macOS/Homebrew).
 
 Python 3.9+ est requis.
 
@@ -113,22 +111,19 @@ se clôture :
 
 ## À vérifier avant mise en production
 
-Les tests automatisés utilisent des codes-barres Code128 générés en local
-(bibliothèque `python-barcode`). Au cours du développement, une
-incompatibilité a été identifiée entre l'optimisation de démarrage de
-certains encodeurs Code128 (fusion du symbole de start avec la première
-paire de chiffres) et le décodeur `zbar`/`pyzbar` utilisé ici : selon
-l'encodeur, un contenu commençant par deux chiffres identiques peut être
-tronqué à la lecture. Les tests de ce projet contournent le problème côté
-génération de test, mais **avant la mise en production, testez la lecture
-sur quelques vraies étiquettes imprimées par le système du service**
-(y compris des IPP commençant par des chiffres répétés), pour confirmer
-qu'aucun chiffre n'est perdu avec le système d'impression réellement utilisé.
+La lecture de code-barres s'exécute dans un processus séparé (voir
+`barcode.py`), par précaution : un décodeur natif de code-barres peut en
+théorie planter sur une image inattendue (déjà observé avec la bibliothèque
+`zbar`, abandonnée pour cette raison), et un tel plantage ne doit jamais
+affecter l'application principale. **Avant la mise en production, testez
+tout de même la lecture sur plusieurs vraies étiquettes imprimées par le
+système du service**, dans des conditions réelles (luminosité, angle,
+netteté), pour confirmer la fiabilité de la détection.
 
 ## Limitations connues
 
 - Formats image pris en charge : JPEG/PNG/BMP/TIFF. Le format HEIC (par
-  défaut sur iPhone) n'est pas supporté nativement par Pillow/pyzbar ; si les
+  défaut sur iPhone) n'est pas supporté nativement par Pillow ; si les
   photos arrivent en HEIC, soit configurer le smartphone pour exporter en
   JPEG (réglage courant), soit ajouter la dépendance `pillow-heif`.
 - Icône de zone de notification non disponible sous macOS (voir plus haut).
