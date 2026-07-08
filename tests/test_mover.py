@@ -12,12 +12,12 @@ def test_sanitize_component_strips_non_alnum_and_accents():
 
 def test_build_folder_name_basic():
     name = mover.build_folder_name("123456", ["consultation", "suivi"], datetime(2026, 7, 6))
-    assert name == "123456_consultation_suivi_20260706"
+    assert name == "consultation_suivi_06-07-2026_123456"
 
 
 def test_build_folder_name_sanitizes_tags_and_drops_empty_ones():
     name = mover.build_folder_name("123456", ["pré-op", "!!!", "biopsie"], datetime(2026, 1, 2))
-    assert name == "123456_preop_biopsie_20260102"
+    assert name == "preop_biopsie_02-01-2026_123456"
 
 
 def test_move_session_moves_files(tmp_path: Path):

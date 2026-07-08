@@ -20,12 +20,16 @@ def sanitize_component(value: str) -> str:
 
 
 def build_folder_name(ipp: str, tags: Iterable[str], date: datetime) -> str:
-    parts = [sanitize_component(ipp)]
+    """Nom de dossier au format diagnostic(s)_JJ-MM-AAAA_IPP : les tags
+    (diagnostic) en premier pour regrouper visuellement les dossiers par
+    pathologie, la date au format jour-mois-année, l'IPP en dernier."""
+    parts: list[str] = []
     for tag in tags:
         cleaned = sanitize_component(tag)
         if cleaned:
             parts.append(cleaned)
-    parts.append(date.strftime("%Y%m%d"))
+    parts.append(date.strftime("%d-%m-%Y"))
+    parts.append(sanitize_component(ipp))
     return "_".join(parts)
 
 

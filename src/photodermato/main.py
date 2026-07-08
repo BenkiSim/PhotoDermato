@@ -2,9 +2,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
-import subprocess
-import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -12,8 +9,10 @@ from typing import Optional
 
 from PIL import Image, ImageOps, ImageTk
 
+from . import os_utils
 from .config import load_config
 from .gui.confirmation_window import ConfirmationWindow
+from .gui.image_viewer import ImageViewerWindow
 from .incoming_scanner import IncomingScanner
 from .logging_config import setup_logging
 from .session import Session, build_session
@@ -22,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 THUMBNAIL_SIZE = (140, 140)
 GRID_COLUMNS = 5
+DRAG_THRESHOLD_PX = 3
 
 
 class App:
@@ -43,6 +43,8 @@ class App:
         self._cells: dict[Path, ttk.Frame] = {}
         self._thumbnail_refs: dict[Path, ImageTk.PhotoImage] = {}
         self._current_dialog: Optional[ConfirmationWindow] = None
+        self._drag_start: Optional[tuple[float, float]] = None
+        self._drag_rect_id: Optional[int] = None
 
         self.root = tk.Tk()
         self.root.title("PhotoDermato — dossier entrant")
@@ -80,6 +82,11 @@ class App:
         self._canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
+        for widget in (self._canvas, self._grid_frame):
+            widget.bind("<ButtonPress-1>", self._on_drag_start)
+            widget.bind("<B1-Motion>", self._on_drag_motion)
+            widget.bind("<ButtonRelease-1>", self._on_drag_end)
+
         self._empty_label = ttk.Label(
             self._grid_frame, text="Aucune photo dans le dossier entrant pour le moment.", padding=20
         )
@@ -102,19 +109,61 @@ class App:
     def _open_shared_folder(self) -> None:
         self._open_folder(self.config.shared_folder)
 
-    @staticmethod
-    def _open_folder(path: Path) -> None:
+    def _open_folder(self, path: Path) -> None:
         try:
             path.mkdir(parents=True, exist_ok=True)
-            if sys.platform == "darwin":
-                subprocess.run(["open", str(path)], check=False)
-            elif sys.platform == "win32":
-                os.startfile(str(path))  # type: ignore[attr-defined]
-            else:
-                subprocess.run(["xdg-open", str(path)], check=False)
-        except OSError as exc:
+            os_utils.open_path(path)
+        except Exception as exc:
             logger.error("Impossible d'ouvrir le dossier %s : %s", path, exc)
-            messagebox.showerror("Erreur", f"Impossible d'ouvrir le dossier :\n{path}")
+            messagebox.showerror("Erreur", f"Impossible d'ouvrir le dossier :\n{path}", parent=self.root)
+
+    # -- sélection par glisser-déposer (rectangle) -------------------------
+    def _grid_relative_point(self, event: tk.Event) -> tuple[float, float]:
+        return (
+            event.x_root - self._grid_frame.winfo_rootx(),
+            event.y_root - self._grid_frame.winfo_rooty(),
+        )
+
+    def _on_drag_start(self, event: tk.Event) -> None:
+        self._drag_start = self._grid_relative_point(event)
+        if self._drag_rect_id is not None:
+            self._canvas.delete(self._drag_rect_id)
+            self._drag_rect_id = None
+
+    def _on_drag_motion(self, event: tk.Event) -> None:
+        if self._drag_start is None:
+            return
+        x0, y0 = self._drag_start
+        x1, y1 = self._grid_relative_point(event)
+        if self._drag_rect_id is None:
+            self._drag_rect_id = self._canvas.create_rectangle(
+                x0, y0, x1, y1, outline="#3399ff", width=2, dash=(4, 2)
+            )
+        else:
+            self._canvas.coords(self._drag_rect_id, x0, y0, x1, y1)
+
+    def _on_drag_end(self, event: tk.Event) -> None:
+        if self._drag_start is None:
+            return
+        x0, y0 = self._drag_start
+        x1, y1 = self._grid_relative_point(event)
+        self._drag_start = None
+        if self._drag_rect_id is not None:
+            self._canvas.delete(self._drag_rect_id)
+            self._drag_rect_id = None
+
+        left, right = sorted((x0, x1))
+        top, bottom = sorted((y0, y1))
+        if (right - left) < DRAG_THRESHOLD_PX and (bottom - top) < DRAG_THRESHOLD_PX:
+            return  # simple clic, pas un glisser : on ne touche pas à la sélection
+
+        for path in self._ordered_paths:
+            cell = self._cells[path]
+            cx0, cy0 = cell.winfo_x(), cell.winfo_y()
+            cx1, cy1 = cx0 + cell.winfo_width(), cy0 + cell.winfo_height()
+            intersects = cx0 < right and cx1 > left and cy0 < bottom and cy1 > top
+            self._selected_vars[path].set(1 if intersects else 0)
+        self._update_selection_count()
 
     # -- rafraîchissement du dossier entrant -----------------------------
     def _refresh_incoming(self) -> None:
@@ -145,12 +194,23 @@ class App:
         thumb = self._load_thumbnail(path)
         if thumb is not None:
             self._thumbnail_refs[path] = thumb
-            ttk.Label(cell, image=thumb).pack()
+            image_label = ttk.Label(cell, image=thumb)
+            image_label.pack()
+            image_label.bind("<Double-Button-1>", lambda e, p=path: ImageViewerWindow(self.root, p))
         else:
-            ttk.Label(cell, text="(illisible)", width=18, anchor="center").pack(ipady=50)
+            image_label = ttk.Label(cell, text="(illisible)", width=18, anchor="center")
+            image_label.pack(ipady=50)
         ttk.Checkbutton(cell, text=path.name, variable=var, command=self._update_selection_count).pack(
             fill="x"
         )
+
+        # Un glisser commencé sur la vignette ou le fond de la cellule doit
+        # aussi déclencher la sélection par rectangle (la case à cocher,
+        # elle, garde son comportement de bascule au clic simple).
+        for widget in (cell, image_label):
+            widget.bind("<ButtonPress-1>", self._on_drag_start)
+            widget.bind("<B1-Motion>", self._on_drag_motion)
+            widget.bind("<ButtonRelease-1>", self._on_drag_end)
 
         self._selected_vars[path] = var
         self._cells[path] = cell

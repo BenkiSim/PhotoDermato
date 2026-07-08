@@ -25,3 +25,17 @@ def load_tags(path: Path) -> list[str]:
                 tags.append(tag)
                 seen.add(tag)
     return tags
+
+
+def append_tags(path: Path, new_tags: list[str]) -> None:
+    """Ajoute de nouveaux tags à la fin du fichier (sans doublon avec les
+    tags déjà présents), pour harmoniser au fil du temps les tags/pathologies
+    utilisés d'une session à l'autre."""
+    existing = set(load_tags(path))
+    to_add = [tag for tag in new_tags if tag not in existing]
+    if not to_add:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        for tag in to_add:
+            f.write(tag + "\n")

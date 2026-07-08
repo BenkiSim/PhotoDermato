@@ -9,9 +9,10 @@ from typing import Callable, Optional
 
 from PIL import Image, ImageOps, ImageTk
 
-from .. import mover, tags_store
+from .. import mover, os_utils, tags_store
 from ..config import Config
 from ..session import Session
+from .image_viewer import ImageViewerWindow
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +110,11 @@ class ConfirmationWindow(tk.Toplevel):
             cell.pack(side="left")
             thumb = self._load_thumbnail(photo.path)
             if thumb is not None:
-                ttk.Label(cell, image=thumb).pack()
+                thumb_label = ttk.Label(cell, image=thumb)
+                thumb_label.pack()
+                thumb_label.bind(
+                    "<Double-Button-1>", lambda e, p=photo.path: ImageViewerWindow(self, p)
+                )
             else:
                 ttk.Label(cell, text="(illisible)", width=20, anchor="center").pack(ipady=60)
             caption = photo.capture_dt.strftime("%H:%M:%S") if photo.capture_dt else photo.path.name
@@ -119,10 +124,16 @@ class ConfirmationWindow(tk.Toplevel):
         tags_frame = ttk.LabelFrame(self, text="Tags", padding=10)
         tags_frame.pack(fill="x", padx=10, pady=(0, 10))
 
-        available_tags = tags_store.load_tags(self.config.tags_file)
+        self._available_tags = tags_store.load_tags(self.config.tags_file)
+        tags_header = ttk.Frame(tags_frame)
+        tags_header.pack(fill="x")
+        ttk.Button(tags_header, text="Modifier la liste des tags", command=self._open_tags_file).pack(
+            side="right"
+        )
+
         checks_row = ttk.Frame(tags_frame)
         checks_row.pack(fill="x")
-        for tag in available_tags:
+        for tag in self._available_tags:
             var = tk.IntVar(value=0)
             ttk.Checkbutton(
                 checks_row,
@@ -155,6 +166,18 @@ class ConfirmationWindow(tk.Toplevel):
         except Exception as exc:
             logger.warning("Impossible de générer la vignette pour %s : %s", path, exc)
             return None
+
+    def _open_tags_file(self) -> None:
+        try:
+            self.config.tags_file.parent.mkdir(parents=True, exist_ok=True)
+            if not self.config.tags_file.exists():
+                self.config.tags_file.touch()
+            os_utils.open_path(self.config.tags_file)
+        except Exception as exc:
+            logger.error("Impossible d'ouvrir le fichier de tags %s : %s", self.config.tags_file, exc)
+            messagebox.showerror(
+                "Erreur", f"Impossible d'ouvrir le fichier :\n{self.config.tags_file}", parent=self
+            )
 
     def _on_tag_toggled(self, tag: str, var: "tk.IntVar") -> None:
         if var.get():
@@ -214,8 +237,23 @@ class ConfirmationWindow(tk.Toplevel):
             )
             return
 
+        self._offer_to_save_new_tags(tags)
+
         self.destroy()
         self.on_resolved("validated", self.session)
+
+    def _offer_to_save_new_tags(self, tags: list[str]) -> None:
+        new_tags = [t for t in tags if t not in self._available_tags]
+        if not new_tags:
+            return
+        label = ", ".join(f'"{t}"' for t in new_tags)
+        if messagebox.askyesno(
+            "Nouveaux tags",
+            f"Ajouter {label} à la liste des tags prédéfinis, pour qu'ils apparaissent "
+            "comme cases à cocher la prochaine fois ?",
+            parent=self,
+        ):
+            tags_store.append_tags(self.config.tags_file, new_tags)
 
     def _on_cancel(self) -> None:
         self.destroy()
