@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import unicodedata
 from datetime import datetime
@@ -9,14 +10,23 @@ from typing import Iterable
 
 logger = logging.getLogger(__name__)
 
+# Caractères interdits dans un nom de fichier/dossier sur Windows (le plus
+# restrictif des systèmes cibles), plus les caractères de contrôle.
+_INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_MULTIPLE_SPACES = re.compile(r"\s+")
+
 
 def sanitize_component(value: str) -> str:
-    """Ne conserve que les caractères alphanumériques ASCII (les accents
-    sont translittérés avant filtrage), pour un nom de dossier/fichier sûr
-    sur tous les systèmes de fichiers cibles (Windows/Linux/macOS)."""
+    """Nettoie un composant de nom de dossier/fichier : translittère les
+    accents, retire uniquement les caractères réellement interdits sur un
+    système de fichiers, et normalise les espaces. Contrairement à une
+    simple restriction aux caractères alphanumériques, les espaces sont
+    conservés pour que les tags à plusieurs mots (ex: "Dermatite atopique")
+    restent lisibles par un humain dans le nom du dossier."""
     normalized = unicodedata.normalize("NFKD", value)
     ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
-    return "".join(ch for ch in ascii_only if ch.isalnum())
+    cleaned = _INVALID_FILENAME_CHARS.sub("", ascii_only)
+    return _MULTIPLE_SPACES.sub(" ", cleaned).strip()
 
 
 def build_folder_name(ipp: str, tags: Iterable[str], date: datetime) -> str:

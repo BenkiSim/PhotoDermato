@@ -9,7 +9,7 @@ from typing import Optional
 
 from PIL import Image, ImageOps, ImageTk
 
-from . import os_utils
+from . import exif_utils, os_utils
 from .config import load_config
 from .gui.confirmation_window import ConfirmationWindow
 from .gui.image_viewer import ImageViewerWindow
@@ -19,9 +19,12 @@ from .session import Session, build_session
 
 logger = logging.getLogger(__name__)
 
-THUMBNAIL_SIZE = (140, 140)
+GRID_THUMBNAIL_SIZE = (140, 140)
+LIST_THUMBNAIL_SIZE = (56, 56)
 GRID_COLUMNS = 5
 DRAG_THRESHOLD_PX = 3
+DATE_LABEL_NORMAL = {"font": ("TkDefaultFont", 9), "foreground": "#555555"}
+DATE_LABEL_HIGHLIGHT = {"font": ("TkDefaultFont", 9, "bold"), "foreground": "#a6640a"}
 
 
 class App:
@@ -45,6 +48,7 @@ class App:
         self._current_dialog: Optional[ConfirmationWindow] = None
         self._drag_start: Optional[tuple[float, float]] = None
         self._drag_rect_id: Optional[int] = None
+        self._view_mode = "list"  # "list" ou "grid"
 
         self.root = tk.Tk()
         self.root.title("PhotoDermato — dossier entrant")
@@ -67,6 +71,17 @@ class App:
         ttk.Button(toolbar, text="Ouvrir le dossier partagé", command=self._open_shared_folder).pack(
             side="left", padx=8
         )
+
+        ttk.Label(toolbar, text="  Affichage : ").pack(side="left", padx=(16, 0))
+        self._list_mode_btn = ttk.Button(
+            toolbar, text="☰ Liste", command=lambda: self._set_view_mode("list")
+        )
+        self._list_mode_btn.pack(side="left")
+        self._grid_mode_btn = ttk.Button(
+            toolbar, text="▦ Grille", command=lambda: self._set_view_mode("grid")
+        )
+        self._grid_mode_btn.pack(side="left", padx=(4, 0))
+        self._update_view_mode_buttons()
 
         content = ttk.Frame(self.root)
         content.pack(fill="both", expand=True, padx=8, pady=(0, 8))
@@ -101,6 +116,33 @@ class App:
             text="Créer une session avec la sélection",
             command=self._create_session_from_selection,
         ).pack(side="right")
+
+    def _update_view_mode_buttons(self) -> None:
+        self._list_mode_btn.state(["disabled" if self._view_mode == "list" else "!disabled"])
+        self._grid_mode_btn.state(["disabled" if self._view_mode == "grid" else "!disabled"])
+
+    def _set_view_mode(self, mode: str) -> None:
+        if mode == self._view_mode:
+            return
+        self._view_mode = mode
+        self._update_view_mode_buttons()
+
+        selected_paths = {p for p, var in self._selected_vars.items() if var.get()}
+        paths = list(self._ordered_paths)
+        for path in paths:
+            self._cells[path].destroy()
+        self._cells.clear()
+        self._selected_vars.clear()
+        self._thumbnail_refs.clear()
+        self._ordered_paths.clear()
+
+        for path in paths:
+            self._add_thumbnail(path)
+            if path in selected_paths:
+                self._selected_vars[path].set(1)
+
+        self._relayout()
+        self._update_selection_count()
 
     # -- dossiers -------------------------------------------------------
     def _open_incoming_folder(self) -> None:
@@ -186,20 +228,69 @@ class App:
 
         self.root.after(max(1, self.config.poll_interval_seconds) * 1000, self._refresh_incoming)
 
+    def _format_capture_dt(self, path: Path) -> str:
+        dt = exif_utils.get_capture_datetime(path)
+        if dt is not None:
+            return dt.strftime("%d/%m/%Y %H:%M:%S")
+        return "Date de prise de vue inconnue"
+
+    def _bind_drag(self, *widgets: tk.Widget) -> None:
+        for widget in widgets:
+            widget.bind("<ButtonPress-1>", self._on_drag_start)
+            widget.bind("<B1-Motion>", self._on_drag_motion)
+            widget.bind("<ButtonRelease-1>", self._on_drag_end)
+
+    def _bind_hover_highlight(self, date_label: tk.Label, *hover_widgets: tk.Widget) -> None:
+        def on_enter(_e: tk.Event) -> None:
+            date_label.configure(**DATE_LABEL_HIGHLIGHT)
+
+        def on_leave(_e: tk.Event) -> None:
+            date_label.configure(**DATE_LABEL_NORMAL)
+
+        for widget in hover_widgets:
+            widget.bind("<Enter>", on_enter)
+            widget.bind("<Leave>", on_leave)
+
+    def _make_zoom_button(self, master: tk.Misc, path: Path) -> tk.Label:
+        zoom_btn = tk.Label(
+            master, text="🔍", background="#222222", foreground="white", cursor="hand2", padx=3
+        )
+        zoom_btn.bind("<Button-1>", lambda e, p=path: ImageViewerWindow(self.root, p))
+        return zoom_btn
+
     def _add_thumbnail(self, path: Path) -> None:
         if path in self._selected_vars:
             return
-        cell = ttk.Frame(self._grid_frame, padding=6, relief="groove", borderwidth=1)
         var = tk.IntVar(value=0)
-        thumb = self._load_thumbnail(path)
+        if self._view_mode == "list":
+            cell = self._build_list_row(path, var)
+        else:
+            cell = self._build_grid_cell(path, var)
+
+        self._selected_vars[path] = var
+        self._cells[path] = cell
+        self._ordered_paths.append(path)
+
+    def _build_grid_cell(self, path: Path, var: tk.IntVar) -> ttk.Frame:
+        cell = ttk.Frame(self._grid_frame, padding=6, relief="groove", borderwidth=1)
+        thumb = self._load_thumbnail(path, GRID_THUMBNAIL_SIZE)
         if thumb is not None:
             self._thumbnail_refs[path] = thumb
-            image_label = ttk.Label(cell, image=thumb)
+            image_container = tk.Frame(cell)
+            image_container.pack()
+            image_label = ttk.Label(image_container, image=thumb)
             image_label.pack()
             image_label.bind("<Double-Button-1>", lambda e, p=path: ImageViewerWindow(self.root, p))
+            zoom_btn = self._make_zoom_button(image_container, path)
+            zoom_btn.place(relx=1.0, rely=0.0, anchor="ne", x=-2, y=2)
         else:
             image_label = ttk.Label(cell, text="(illisible)", width=18, anchor="center")
             image_label.pack(ipady=50)
+
+        date_label = tk.Label(cell, text=self._format_capture_dt(path), **DATE_LABEL_NORMAL)
+        date_label.pack(pady=(2, 0))
+        self._bind_hover_highlight(date_label, cell, image_label)
+
         ttk.Checkbutton(cell, text=path.name, variable=var, command=self._update_selection_count).pack(
             fill="x"
         )
@@ -207,14 +298,36 @@ class App:
         # Un glisser commencé sur la vignette ou le fond de la cellule doit
         # aussi déclencher la sélection par rectangle (la case à cocher,
         # elle, garde son comportement de bascule au clic simple).
-        for widget in (cell, image_label):
-            widget.bind("<ButtonPress-1>", self._on_drag_start)
-            widget.bind("<B1-Motion>", self._on_drag_motion)
-            widget.bind("<ButtonRelease-1>", self._on_drag_end)
+        self._bind_drag(cell, image_label)
+        return cell
 
-        self._selected_vars[path] = var
-        self._cells[path] = cell
-        self._ordered_paths.append(path)
+    def _build_list_row(self, path: Path, var: tk.IntVar) -> ttk.Frame:
+        row = ttk.Frame(self._grid_frame, padding=4, relief="groove", borderwidth=1)
+        ttk.Checkbutton(row, variable=var, command=self._update_selection_count).pack(side="left")
+
+        thumb = self._load_thumbnail(path, LIST_THUMBNAIL_SIZE)
+        if thumb is not None:
+            self._thumbnail_refs[path] = thumb
+            image_container = tk.Frame(row)
+            image_container.pack(side="left", padx=6)
+            image_label = ttk.Label(image_container, image=thumb)
+            image_label.pack()
+            image_label.bind("<Double-Button-1>", lambda e, p=path: ImageViewerWindow(self.root, p))
+            zoom_btn = self._make_zoom_button(image_container, path)
+            zoom_btn.place(relx=1.0, rely=0.0, anchor="ne")
+        else:
+            image_label = ttk.Label(row, text="(illisible)", width=10, anchor="center")
+            image_label.pack(side="left", padx=6)
+
+        name_label = ttk.Label(row, text=path.name, width=32, anchor="w")
+        name_label.pack(side="left", padx=6)
+
+        date_label = tk.Label(row, text=self._format_capture_dt(path), **DATE_LABEL_NORMAL)
+        date_label.pack(side="left", padx=6)
+        self._bind_hover_highlight(date_label, row, image_label, name_label)
+
+        self._bind_drag(row, image_label, name_label)
+        return row
 
     def _remove_thumbnail(self, path: Path) -> None:
         cell = self._cells.pop(path, None)
@@ -230,15 +343,21 @@ class App:
             self._empty_label.grid_remove()
         else:
             self._empty_label.grid()
-        for index, path in enumerate(self._ordered_paths):
-            row, col = divmod(index, GRID_COLUMNS)
-            self._cells[path].grid(row=row, column=col, padx=4, pady=4, sticky="n")
 
-    def _load_thumbnail(self, path: Path) -> Optional[ImageTk.PhotoImage]:
+        if self._view_mode == "list":
+            self._grid_frame.columnconfigure(0, weight=1)
+            for index, path in enumerate(self._ordered_paths):
+                self._cells[path].grid(row=index, column=0, padx=4, pady=2, sticky="ew")
+        else:
+            for index, path in enumerate(self._ordered_paths):
+                row, col = divmod(index, GRID_COLUMNS)
+                self._cells[path].grid(row=row, column=col, padx=4, pady=4, sticky="n")
+
+    def _load_thumbnail(self, path: Path, size: tuple[int, int]) -> Optional[ImageTk.PhotoImage]:
         try:
             with Image.open(path) as img:
                 img = ImageOps.exif_transpose(img)
-                img.thumbnail(THUMBNAIL_SIZE)
+                img.thumbnail(size)
                 return ImageTk.PhotoImage(img)
         except Exception as exc:
             logger.warning("Impossible de générer la vignette pour %s : %s", path, exc)

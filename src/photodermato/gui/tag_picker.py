@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import ttk
+from typing import Callable, Optional
+
+
+class TagPicker(ttk.Frame):
+    """Widget de sélection de tags par recherche : une barre de recherche
+    filtre en direct la liste des tags prédéfinis dans une liste déroulante
+    (plus pratique qu'une rangée de cases à cocher quand la liste est
+    longue) ; les tags choisis apparaissent sous forme de "puces"
+    retirables. Un texte qui ne correspond à aucun tag existant peut être
+    ajouté tel quel (nouveau tag libre) avec Entrée."""
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        available_tags: list[str],
+        on_change: Optional[Callable[[], None]] = None,
+    ):
+        super().__init__(master)
+        self.available_tags = available_tags
+        self.selected: list[str] = []
+        self._on_change = on_change
+
+        self._chips_frame = ttk.Frame(self)
+        self._chips_frame.pack(fill="x")
+
+        search_row = ttk.Frame(self)
+        search_row.pack(fill="x", pady=(4, 0))
+        ttk.Label(search_row, text="Rechercher / ajouter un tag : ").pack(side="left")
+        self._search_var = tk.StringVar()
+        self._entry = ttk.Entry(search_row, textvariable=self._search_var)
+        self._entry.pack(side="left", fill="x", expand=True)
+        self._entry.bind("<KeyRelease>", self._on_key_release)
+        self._entry.bind("<Return>", self._on_enter)
+        self._entry.bind("<Down>", self._focus_listbox)
+
+        list_row = ttk.Frame(self)
+        list_row.pack(fill="x", pady=(2, 0))
+        self._listbox = tk.Listbox(list_row, height=6, exportselection=False)
+        self._listbox.pack(side="left", fill="both", expand=True)
+        list_scrollbar = ttk.Scrollbar(list_row, orient="vertical", command=self._listbox.yview)
+        self._listbox.configure(yscrollcommand=list_scrollbar.set)
+        list_scrollbar.pack(side="right", fill="y")
+        # Un simple clic ajoute déjà le tag (plus rapide qu'un double-clic à
+        # confirmer), la sélection au clavier (flèches + Entrée) fonctionne
+        # aussi pour une utilisation sans souris.
+        self._listbox.bind("<ButtonRelease-1>", self._on_listbox_activate)
+        self._listbox.bind("<Return>", self._on_listbox_activate)
+
+        self._refresh_listbox("")
+        self._render_chips()
+
+    # -- recherche ------------------------------------------------------
+    def _matching_tags(self, query: str) -> list[str]:
+        q = query.strip().lower()
+        candidates = [t for t in self.available_tags if t not in self.selected]
+        if not q:
+            return candidates
+        return [t for t in candidates if q in t.lower()]
+
+    def _refresh_listbox(self, query: str) -> None:
+        self._listbox.delete(0, "end")
+        for tag in self._matching_tags(query):
+            self._listbox.insert("end", tag)
+
+    def _on_key_release(self, event: tk.Event) -> None:
+        if event.keysym in ("Up", "Down", "Return"):
+            return
+        self._refresh_listbox(self._search_var.get())
+
+    def _on_enter(self, _event: tk.Event) -> None:
+        text = self._search_var.get().strip()
+        if not text:
+            return
+        matches = self._matching_tags(text)
+        exact = next((t for t in matches if t.lower() == text.lower()), None)
+        self._add_tag(exact or text)
+
+    def _focus_listbox(self, _event: tk.Event) -> str:
+        if self._listbox.size() > 0:
+            self._listbox.focus_set()
+            self._listbox.selection_clear(0, "end")
+            self._listbox.selection_set(0)
+            self._listbox.activate(0)
+        return "break"
+
+    def _on_listbox_activate(self, _event: tk.Event) -> None:
+        selection = self._listbox.curselection()
+        if not selection:
+            return
+        self._add_tag(self._listbox.get(selection[0]))
+
+    # -- gestion des tags choisis ------------------------------------------
+    def _add_tag(self, tag: str) -> None:
+        tag = tag.strip()
+        if tag and tag not in self.selected:
+            self.selected.append(tag)
+            self._render_chips()
+            if self._on_change is not None:
+                self._on_change()
+        self._search_var.set("")
+        self._refresh_listbox("")
+        self._entry.focus_set()
+
+    def _remove_tag(self, tag: str) -> None:
+        if tag in self.selected:
+            self.selected.remove(tag)
+            self._render_chips()
+            self._refresh_listbox(self._search_var.get())
+            if self._on_change is not None:
+                self._on_change()
+
+    def _render_chips(self) -> None:
+        for widget in self._chips_frame.winfo_children():
+            widget.destroy()
+        if not self.selected:
+            ttk.Label(self._chips_frame, text="Aucun tag sélectionné.", foreground="#777777").pack(
+                side="left"
+            )
+            return
+        for tag in self.selected:
+            chip = ttk.Frame(self._chips_frame, relief="solid", borderwidth=1, padding=(6, 2))
+            chip.pack(side="left", padx=3, pady=2)
+            ttk.Label(chip, text=tag).pack(side="left")
+            ttk.Button(
+                chip, text="×", width=2, command=lambda t=tag: self._remove_tag(t)
+            ).pack(side="left", padx=(4, 0))
+
+    def get_selected_tags(self) -> list[str]:
+        return list(self.selected)

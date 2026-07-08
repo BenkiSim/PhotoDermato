@@ -2,9 +2,114 @@
 # Les lignes vides et celles commençant par # sont ignorées.
 # Ce fichier est relu à chaque nouvelle session : pas besoin de redémarrer
 # l'application après une modification.
-consultation
-suivi
-pre-operatoire
-post-operatoire
-biopsie
-dermoscopie
+#
+# Liste de départ de pathologies courantes en dermatologie pédiatrique,
+# à ajuster librement selon votre pratique (ajout/suppression/renommage).
+
+# Dermatoses inflammatoires
+Dermatite atopique
+Dermatite séborrhéique
+Dermatite de contact
+Dermatite du siège
+Dermatite periorale
+Eczéma nummulaire
+Psoriasis
+Psoriasis en gouttes
+Pityriasis rosé de Gibert
+Pityriasis lichénoïde
+Lichen plan
+Lichen scléreux
+Prurigo
+Urticaire
+Kératose pilaire
+Ichtyose vulgaire
+Acné néonatale
+Acné
+Rosacée pédiatrique
+
+# Infections bactériennes
+Impétigo
+Folliculite
+Furoncle
+Abcès cutané
+Cellulite
+Érysipèle
+Scarlatine
+Syndrome d'épidermolyse staphylococcique
+Érythrasma
+
+# Infections virales
+Molluscum contagiosum
+Verrue vulgaire
+Verrue plane
+Herpès cutané
+Varicelle
+Zona
+Syndrome pied-main-bouche
+Syndrome de Gianotti-Crosti
+Exanthème viral
+Mégalérythème épidémique
+Roséole infantile
+
+# Infections fongiques et parasitaires
+Teigne du cuir chevelu
+Pityriasis versicolor
+Candidose cutanée
+Intertrigo mycosique
+Gale
+Pédiculose
+
+# Anomalies vasculaires, pigmentaires et naevi
+Hémangiome infantile
+Malformation vasculaire
+Angiome plan
+Naevus mélanocytaire congénital
+Naevus mélanocytaire acquis
+Naevus sébacé
+Naevus épidermique
+Tache café au lait
+Tache mongolique
+Vitiligo
+Hypomélanose
+Hyperpigmentation post-inflammatoire
+
+# Tumeurs cutanées bénignes
+Kyste épidermique
+Milium
+Xanthogranulome juvénile
+Dermatofibrome
+Granulome pyogénique
+Chéloïde
+Fibrome mou
+Lipome
+
+# Génodermatoses et pathologies congénitales
+Épidermolyse bulleuse
+Neurofibromatose
+Sclérose tubéreuse de Bourneville
+Incontinentia pigmenti
+Mastocytose cutanée
+
+# Pathologies auto-immunes et vascularites
+Purpura rhumatoïde
+Vascularite cutanée
+Lupus cutané
+Dermatomyosite juvénile
+Sclérodermie localisée
+
+# Cheveux et ongles
+Alopécie areata
+Effluvium télogène
+Onychomycose
+Ongle incarné
+Périonyxis
+
+# Autres
+Maladie de Kawasaki
+Érythème noueux
+Érythème polymorphe
+Granulome annulaire
+Aphtose buccale
+Piqûre d'insecte
+Brûlure
+Cicatrice

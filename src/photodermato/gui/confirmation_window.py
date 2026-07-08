@@ -13,6 +13,7 @@ from .. import mover, os_utils, tags_store
 from ..config import Config
 from ..session import Session
 from .image_viewer import ImageViewerWindow
+from .tag_picker import TagPicker
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,6 @@ class ConfirmationWindow(tk.Toplevel):
         self.config = config
         self.on_resolved = on_resolved
         self._thumbnail_refs: list[ImageTk.PhotoImage] = []
-        self._selected_tags_order: list[str] = []
 
         self.title("Nouvelle session photo - PhotoDermato")
         self.geometry("860x680")
@@ -110,11 +110,23 @@ class ConfirmationWindow(tk.Toplevel):
             cell.pack(side="left")
             thumb = self._load_thumbnail(photo.path)
             if thumb is not None:
-                thumb_label = ttk.Label(cell, image=thumb)
+                image_container = tk.Frame(cell)
+                image_container.pack()
+                thumb_label = ttk.Label(image_container, image=thumb)
                 thumb_label.pack()
                 thumb_label.bind(
                     "<Double-Button-1>", lambda e, p=photo.path: ImageViewerWindow(self, p)
                 )
+                zoom_btn = tk.Label(
+                    image_container,
+                    text="🔍",
+                    background="#222222",
+                    foreground="white",
+                    cursor="hand2",
+                    padx=3,
+                )
+                zoom_btn.place(relx=1.0, rely=0.0, anchor="ne", x=-3, y=3)
+                zoom_btn.bind("<Button-1>", lambda e, p=photo.path: ImageViewerWindow(self, p))
             else:
                 ttk.Label(cell, text="(illisible)", width=20, anchor="center").pack(ipady=60)
             caption = photo.capture_dt.strftime("%H:%M:%S") if photo.capture_dt else photo.path.name
@@ -131,22 +143,8 @@ class ConfirmationWindow(tk.Toplevel):
             side="right"
         )
 
-        checks_row = ttk.Frame(tags_frame)
-        checks_row.pack(fill="x")
-        for tag in self._available_tags:
-            var = tk.IntVar(value=0)
-            ttk.Checkbutton(
-                checks_row,
-                text=tag,
-                variable=var,
-                command=lambda t=tag, v=var: self._on_tag_toggled(t, v),
-            ).pack(side="left", padx=4)
-
-        free_row = ttk.Frame(tags_frame)
-        free_row.pack(fill="x", pady=(8, 0))
-        ttk.Label(free_row, text="Tags supplémentaires (séparés par des virgules) : ").pack(side="left")
-        self._free_text_var = tk.StringVar()
-        ttk.Entry(free_row, textvariable=self._free_text_var).pack(side="left", fill="x", expand=True)
+        self._tag_picker = TagPicker(tags_frame, self._available_tags)
+        self._tag_picker.pack(fill="x", pady=(6, 0))
 
         # -- boutons ------------------------------------------------------
         buttons = ttk.Frame(self, padding=10)
@@ -179,23 +177,9 @@ class ConfirmationWindow(tk.Toplevel):
                 "Erreur", f"Impossible d'ouvrir le fichier :\n{self.config.tags_file}", parent=self
             )
 
-    def _on_tag_toggled(self, tag: str, var: "tk.IntVar") -> None:
-        if var.get():
-            if tag not in self._selected_tags_order:
-                self._selected_tags_order.append(tag)
-        elif tag in self._selected_tags_order:
-            self._selected_tags_order.remove(tag)
-
     # -- actions ----------------------------------------------------------
     def _collect_tags(self) -> list[str]:
-        tags = list(self._selected_tags_order)
-        free_text = self._free_text_var.get().strip()
-        if free_text:
-            for part in free_text.replace(";", ",").split(","):
-                part = part.strip()
-                if part:
-                    tags.append(part)
-        return tags
+        return self._tag_picker.get_selected_tags()
 
     def _parse_date(self) -> Optional[datetime]:
         value = self._date_var.get().strip()
@@ -249,8 +233,8 @@ class ConfirmationWindow(tk.Toplevel):
         label = ", ".join(f'"{t}"' for t in new_tags)
         if messagebox.askyesno(
             "Nouveaux tags",
-            f"Ajouter {label} à la liste des tags prédéfinis, pour qu'ils apparaissent "
-            "comme cases à cocher la prochaine fois ?",
+            f"Ajouter {label} à la liste des tags prédéfinis, pour les retrouver "
+            "dans la recherche la prochaine fois ?",
             parent=self,
         ):
             tags_store.append_tags(self.config.tags_file, new_tags)

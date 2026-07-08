@@ -4,20 +4,31 @@ from pathlib import Path
 from photodermato import mover
 
 
-def test_sanitize_component_strips_non_alnum_and_accents():
-    assert mover.sanitize_component("pré-opératoire!") == "preoperatoire"
-    assert mover.sanitize_component("post_op #2") == "postop2"
+def test_sanitize_component_keeps_spaces_and_hyphens_for_readability():
+    assert mover.sanitize_component("Dermatite atopique") == "Dermatite atopique"
+    assert mover.sanitize_component("pré-opératoire") == "pre-operatoire"
     assert mover.sanitize_component("") == ""
 
 
+def test_sanitize_component_strips_only_invalid_filename_chars():
+    assert mover.sanitize_component('a/b\\c:d*e?f"g<h>i|j') == "abcdefghij"
+    assert mover.sanitize_component("post_op #2") == "post_op #2"
+
+
+def test_sanitize_component_collapses_multiple_spaces():
+    assert mover.sanitize_component("  trop   d'espaces  ") == "trop d'espaces"
+
+
 def test_build_folder_name_basic():
-    name = mover.build_folder_name("123456", ["consultation", "suivi"], datetime(2026, 7, 6))
-    assert name == "consultation_suivi_06-07-2026_123456"
+    name = mover.build_folder_name("123456", ["Consultation", "Suivi"], datetime(2026, 7, 6))
+    assert name == "Consultation_Suivi_06-07-2026_123456"
 
 
-def test_build_folder_name_sanitizes_tags_and_drops_empty_ones():
-    name = mover.build_folder_name("123456", ["pré-op", "!!!", "biopsie"], datetime(2026, 1, 2))
-    assert name == "preop_biopsie_02-01-2026_123456"
+def test_build_folder_name_keeps_multi_word_tags_readable():
+    name = mover.build_folder_name(
+        "123456", ["Dermatite atopique", "///", "Molluscum contagiosum"], datetime(2026, 1, 2)
+    )
+    assert name == "Dermatite atopique_Molluscum contagiosum_02-01-2026_123456"
 
 
 def test_move_session_moves_files(tmp_path: Path):
