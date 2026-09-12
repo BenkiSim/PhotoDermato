@@ -75,6 +75,32 @@ le dossier entrant (mise à jour automatique toutes les
 directement le dossier entrant et le dossier partagé dans l'explorateur de
 fichiers du système.
 
+### Icône cliquable (macOS)
+
+Pour éviter de repasser par le terminal à chaque utilisation, le dossier
+`macos-app/PhotoDermato.app` fourni dans le dépôt est une petite
+application cliquable qui active l'environnement virtuel et lance
+`photodermato` automatiquement. Elle suppose une installation standard
+dans `~/Documents/PhotoDermato` (avec `.venv` au même endroit) — modifiez
+la variable `APP_DIR` dans `Contents/MacOS/launch.sh` si votre
+installation se trouve ailleurs.
+
+Pour l'utiliser :
+1. Copiez le dossier `PhotoDermato.app` où vous voulez (Bureau,
+   Applications, etc.).
+2. Au premier lancement, macOS affiche un avertissement car
+   l'application n'est pas signée par un développeur identifié :
+   **clic droit sur l'icône → « Ouvrir »**, puis confirmez. Les lancements
+   suivants se font par simple double-clic.
+3. En cas d'erreur au lancement, un message s'affiche et le détail est
+   écrit dans `photodermato_launch.log` (dans le dossier de
+   l'application).
+
+Vous pouvez lui donner une icône personnalisée : sélectionnez une image,
+copiez-la (Cmd+C), puis dans le Finder sélectionnez `PhotoDermato.app`,
+faites Cmd+I, cliquez sur la petite icône en haut à gauche du panneau
+d'informations, et collez (Cmd+V).
+
 ## Créer une session
 
 1. Cochez les photos d'un même patient dans la fenêtre principale (étiquette
