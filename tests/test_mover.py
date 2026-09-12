@@ -49,6 +49,22 @@ def test_move_session_moves_files(tmp_path: Path):
     assert (dest_dir / "b.jpg").read_bytes() == b"two"
 
 
+def test_move_session_reports_progress_after_each_file(tmp_path: Path):
+    src_dir = tmp_path / "incoming"
+    src_dir.mkdir()
+    f1 = src_dir / "a.jpg"
+    f2 = src_dir / "b.jpg"
+    f1.write_bytes(b"one")
+    f2.write_bytes(b"two")
+
+    calls: list[tuple[int, int]] = []
+    dest_dir = tmp_path / "partage" / "session"
+    ok = mover.move_session([f1, f2], dest_dir, on_progress=lambda done, total: calls.append((done, total)))
+
+    assert ok is True
+    assert calls == [(1, 2), (2, 2)]
+
+
 def test_move_session_handles_name_collision(tmp_path: Path):
     src_dir = tmp_path / "incoming"
     src_dir.mkdir()

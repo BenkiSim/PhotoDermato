@@ -49,3 +49,33 @@ def test_append_tags_creates_missing_file(tmp_path: Path):
     tags_store.append_tags(tags_file, ["consultation"])
 
     assert tags_store.load_tags(tags_file) == ["consultation"]
+
+
+def test_load_tags_with_categories_uses_nearest_heading(tmp_path: Path):
+    tags_file = tmp_path / "tags.txt"
+    tags_file.write_text(
+        "# Dermatoses inflammatoires\n"
+        "Dermatite atopique\n"
+        "Psoriasis\n"
+        "\n"
+        "# Infections virales\n"
+        "Molluscum contagiosum\n",
+        encoding="utf-8",
+    )
+    assert tags_store.load_tags_with_categories(tags_file) == {
+        "Dermatite atopique": "Dermatoses inflammatoires",
+        "Psoriasis": "Dermatoses inflammatoires",
+        "Molluscum contagiosum": "Infections virales",
+    }
+
+
+def test_load_tags_with_categories_defaults_to_autres_before_any_heading(tmp_path: Path):
+    tags_file = tmp_path / "tags.txt"
+    tags_file.write_text("Cicatrice\n# Tumeurs\nKyste\n", encoding="utf-8")
+    categories = tags_store.load_tags_with_categories(tags_file)
+    assert categories["Cicatrice"] == "Autres"
+    assert categories["Kyste"] == "Tumeurs"
+
+
+def test_load_tags_with_categories_missing_file_returns_empty_dict(tmp_path: Path):
+    assert tags_store.load_tags_with_categories(tmp_path / "nope.txt") == {}

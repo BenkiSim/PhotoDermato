@@ -4,25 +4,35 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Optional
 
+from . import theme
+
 
 class TagPicker(ttk.Frame):
     """Widget de sélection de tags par recherche : une barre de recherche
     filtre en direct la liste des tags prédéfinis dans une liste déroulante
     (plus pratique qu'une rangée de cases à cocher quand la liste est
     longue) ; les tags choisis apparaissent sous forme de "puces"
-    retirables. Un texte qui ne correspond à aucun tag existant peut être
-    ajouté tel quel (nouveau tag libre) avec Entrée."""
+    retirables, avec une pastille de couleur reprenant la catégorie du tag
+    (déduite des sections de tags.txt) pour repérer vite la bonne famille
+    de pathologies. Un texte qui ne correspond à aucun tag existant peut
+    être ajouté tel quel (nouveau tag libre) avec Entrée."""
 
     def __init__(
         self,
         master: tk.Misc,
         available_tags: list[str],
+        tag_categories: Optional[dict[str, str]] = None,
+        category_colors: Optional[dict[str, str]] = None,
         on_change: Optional[Callable[[], None]] = None,
     ):
         super().__init__(master)
         self.available_tags = available_tags
+        self.tag_categories = tag_categories or {}
+        self.category_colors = category_colors or {}
         self.selected: list[str] = []
         self._on_change = on_change
+        palette = theme.current_palette()
+        self._default_dot = palette.muted
 
         self._chips_frame = ttk.Frame(self)
         self._chips_frame.pack(fill="x")
@@ -39,7 +49,19 @@ class TagPicker(ttk.Frame):
 
         list_row = ttk.Frame(self)
         list_row.pack(fill="x", pady=(2, 0))
-        self._listbox = tk.Listbox(list_row, height=6, exportselection=False)
+        self._listbox = tk.Listbox(
+            list_row,
+            height=6,
+            exportselection=False,
+            background=palette.surface,
+            foreground=palette.ink,
+            selectbackground=palette.accent,
+            selectforeground=palette.accent_ink,
+            borderwidth=1,
+            relief="solid",
+            highlightthickness=0,
+            font=theme.FONT_BODY,
+        )
         self._listbox.pack(side="left", fill="both", expand=True)
         list_scrollbar = ttk.Scrollbar(list_row, orient="vertical", command=self._listbox.yview)
         self._listbox.configure(yscrollcommand=list_scrollbar.set)
@@ -61,10 +83,17 @@ class TagPicker(ttk.Frame):
             return candidates
         return [t for t in candidates if q in t.lower()]
 
+    def _dot_color(self, tag: str) -> str:
+        category = self.tag_categories.get(tag)
+        if category is None:
+            return self._default_dot
+        return self.category_colors.get(category, self._default_dot)
+
     def _refresh_listbox(self, query: str) -> None:
         self._listbox.delete(0, "end")
         for tag in self._matching_tags(query):
             self._listbox.insert("end", tag)
+            self._listbox.itemconfig("end", foreground=self._dot_color(tag))
 
     def _on_key_release(self, event: tk.Event) -> None:
         if event.keysym in ("Up", "Down", "Return"):
@@ -117,17 +146,27 @@ class TagPicker(ttk.Frame):
         for widget in self._chips_frame.winfo_children():
             widget.destroy()
         if not self.selected:
-            ttk.Label(self._chips_frame, text="Aucun tag sélectionné.", foreground="#777777").pack(
-                side="left"
-            )
+            ttk.Label(self._chips_frame, text="Aucun tag sélectionné.", style="Muted.TLabel").pack(side="left")
             return
         for tag in self.selected:
-            chip = ttk.Frame(self._chips_frame, relief="solid", borderwidth=1, padding=(6, 2))
+            chip = ttk.Frame(self._chips_frame, style="Card.TFrame", padding=(8, 4))
             chip.pack(side="left", padx=3, pady=2)
-            ttk.Label(chip, text=tag).pack(side="left")
-            ttk.Button(
-                chip, text="×", width=2, command=lambda t=tag: self._remove_tag(t)
-            ).pack(side="left", padx=(4, 0))
+            palette = theme.current_palette()
+            tk.Frame(chip, width=8, height=8, background=self._dot_color(tag)).pack(side="left", padx=(0, 6))
+            tk.Label(chip, text=tag, background=palette.surface, foreground=palette.ink, font=theme.FONT_BODY).pack(
+                side="left"
+            )
+            close_btn = tk.Label(
+                chip,
+                text="✕",
+                background=palette.surface,
+                foreground=palette.muted,
+                font=theme.FONT_SMALL,
+                cursor="hand2",
+                padx=6,
+            )
+            close_btn.pack(side="left")
+            close_btn.bind("<Button-1>", lambda _e, t=tag: self._remove_tag(t))
 
     def get_selected_tags(self) -> list[str]:
         return list(self.selected)

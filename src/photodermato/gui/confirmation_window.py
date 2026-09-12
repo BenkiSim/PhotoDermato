@@ -12,13 +12,69 @@ from PIL import Image, ImageOps, ImageTk
 from .. import mover, os_utils, tags_store
 from ..config import Config
 from ..session import Session
+from . import theme
 from .image_viewer import ImageViewerWindow
 from .tag_picker import TagPicker
+from .widgets import Tooltip
 
 logger = logging.getLogger(__name__)
 
 THUMBNAIL_SIZE = (160, 160)
+CAROUSEL_CELL_WIDTH = 176
 DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%Y%m%d")
+_STEP_LABELS = ["Photos", "Patient & date", "Tags", "Confirmer"]
+
+
+class _Stepper(ttk.Frame):
+    """Indicateur d'avancement de la session (photos vérifiées → patient et
+    date renseignés → tags → confirmation). Purement visuel : les champs
+    restent tous modifiables en même temps, ce n'est pas un assistant à
+    étapes forcées."""
+
+    def __init__(self, master: tk.Misc):
+        super().__init__(master, style="Toolbar.TFrame", padding=(16, 10))
+        palette = theme.current_palette()
+        self._circles: list[tk.Label] = []
+        self._labels: list[tk.Label] = []
+        for index, text in enumerate(_STEP_LABELS):
+            if index > 0:
+                line = tk.Frame(self, height=1, background=palette.line)
+                line.pack(side="left", fill="x", expand=True, padx=6)
+            step = tk.Frame(self, background=palette.surface_muted)
+            step.pack(side="left")
+            circle = tk.Label(
+                step,
+                text=str(index + 1),
+                width=2,
+                font=theme.FONT_BODY_BOLD,
+                background=palette.surface,
+                foreground=palette.muted,
+            )
+            circle.pack(side="left")
+            label = tk.Label(
+                step,
+                text=text,
+                font=theme.FONT_SMALL,
+                background=palette.surface_muted,
+                foreground=palette.muted,
+                padx=6,
+            )
+            label.pack(side="left")
+            self._circles.append(circle)
+            self._labels.append(label)
+
+    def set_states(self, states: list[str]) -> None:
+        palette = theme.current_palette()
+        for index, (circle, label, state) in enumerate(zip(self._circles, self._labels, states)):
+            if state == "done":
+                circle.configure(text="✓", background=palette.good, foreground="#FFFFFF")
+                label.configure(foreground=palette.ink)
+            elif state == "active":
+                circle.configure(text=str(index + 1), background=palette.accent, foreground=palette.accent_ink)
+                label.configure(foreground=palette.ink)
+            else:
+                circle.configure(text=str(index + 1), background=palette.surface, foreground=palette.muted)
+                label.configure(foreground=palette.muted)
 
 
 class ConfirmationWindow(tk.Toplevel):
@@ -41,12 +97,18 @@ class ConfirmationWindow(tk.Toplevel):
         self.config = config
         self.on_resolved = on_resolved
         self._thumbnail_refs: list[ImageTk.PhotoImage] = []
+        self._carousel_dots: list[tk.Frame] = []
+        self._carousel_page_count = 1
 
+        palette = theme.current_palette()
+        self.configure(background=palette.paper)
         self.title("Nouvelle session photo - PhotoDermato")
-        self.geometry("860x680")
+        self.geometry("900x780")
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
+        self.bind("<Escape>", lambda _e: self._on_cancel())
 
         self._build_widgets()
+        self._refresh_dynamic()
         self.lift()
         self.focus_force()
 
@@ -54,59 +116,69 @@ class ConfirmationWindow(tk.Toplevel):
     def _build_widgets(self) -> None:
         photos = self.session.sorted_photos()
 
-        header = ttk.Frame(self, padding=10)
-        header.pack(fill="x")
+        self._stepper = _Stepper(self)
+        self._stepper.pack(fill="x", side="top")
 
-        if self.session.ipp:
-            ttk.Label(
-                header,
-                text=f"IPP détecté : {self.session.ipp}",
-                font=("TkDefaultFont", 14, "bold"),
-            ).pack(anchor="w")
-            self._ipp_var = tk.StringVar(value=self.session.ipp)
-        else:
-            ttk.Label(
-                header,
-                text="⚠ IPP non détecté — saisie manuelle requise",
-                foreground="red",
-                font=("TkDefaultFont", 12, "bold"),
-            ).pack(anchor="w")
-            ipp_row = ttk.Frame(header)
-            ipp_row.pack(anchor="w", pady=(4, 0))
-            ttk.Label(ipp_row, text="IPP : ").pack(side="left")
-            self._ipp_var = tk.StringVar()
-            ttk.Entry(ipp_row, textvariable=self._ipp_var, width=20).pack(side="left")
+        # Les boutons d'action sont épinglés en bas AVANT que la zone de
+        # contenu ne soit empilée : sans cela, le gestionnaire "pack" de
+        # Tkinter laisse le contenu (extensible) réclamer toute la place
+        # restante en premier, et les boutons se retrouvent rognés si le
+        # contenu grandit (plusieurs tags, etc.).
+        self._build_actions()
 
-        session_date = self.session.session_date
-        date_row = ttk.Frame(header)
-        date_row.pack(anchor="w", pady=(8, 0))
-        if session_date:
-            ttk.Label(date_row, text=f"Date de prise de vue : {session_date:%d/%m/%Y}").pack(side="left")
-            self._date_var = tk.StringVar(value=session_date.strftime("%d/%m/%Y"))
-        else:
-            ttk.Label(
-                date_row,
-                text="⚠ Date de prise de vue inconnue — saisie manuelle requise (JJ/MM/AAAA) : ",
-                foreground="red",
-            ).pack(side="left")
-            self._date_var = tk.StringVar()
-            ttk.Entry(date_row, textvariable=self._date_var, width=12).pack(side="left")
+        content = ttk.Frame(self, padding=(16, 14))
+        content.pack(fill="both", expand=True, side="top")
 
-        # -- vignettes, dans l'ordre chronologique --------------------
-        thumb_outer = ttk.LabelFrame(self, text="Photos de la session", padding=8)
-        thumb_outer.pack(fill="both", expand=True, padx=10, pady=10)
+        self._build_photos_section(content, photos)
+        self._build_fields_section(content)
+        self._build_folder_preview(content)
+        self._build_tags_section(content)
 
-        canvas = tk.Canvas(thumb_outer, height=210, highlightthickness=0)
-        scrollbar = ttk.Scrollbar(thumb_outer, orient="horizontal", command=canvas.xview)
-        inner = ttk.Frame(canvas)
-        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=inner, anchor="nw")
-        canvas.configure(xscrollcommand=scrollbar.set)
-        canvas.pack(side="top", fill="both", expand=True)
-        scrollbar.pack(side="bottom", fill="x")
+    # -- photos -------------------------------------------------------
+    def _build_photos_section(self, parent: tk.Misc, photos: list) -> None:
+        section = ttk.Frame(parent)
+        section.pack(fill="x", pady=(0, 16))
 
-        for photo in photos:
-            cell = ttk.Frame(inner, padding=5)
+        header = ttk.Frame(section)
+        header.pack(fill="x", pady=(0, 8))
+        ttk.Label(header, text="Photos de la session", style="Heading.TLabel").pack(side="left")
+        span = ""
+        dated = [p.capture_dt for p in photos if p.capture_dt is not None]
+        if dated:
+            span = f"{min(dated):%H:%M:%S} – {max(dated):%H:%M:%S}"
+        ttk.Label(header, text=f"{len(photos)} photo(s)" + (f" · {span}" if span else ""), style="Muted.TLabel").pack(
+            side="left", padx=(10, 0)
+        )
+
+        carousel = ttk.Frame(section)
+        carousel.pack(fill="x")
+
+        left_btn = ttk.Button(carousel, text="‹", width=3, command=lambda: self._scroll_carousel(-1))
+        left_btn.pack(side="left", padx=(0, 6))
+        Tooltip(left_btn, "Photo précédente")
+
+        canvas_wrap = ttk.Frame(carousel)
+        canvas_wrap.pack(side="left", fill="both", expand=True)
+        self._carousel_canvas = tk.Canvas(
+            canvas_wrap, height=210, highlightthickness=0, background=theme.current_palette().paper, takefocus=True
+        )
+        self._carousel_canvas.pack(fill="both", expand=True)
+        self._carousel_canvas.bind("<Left>", lambda _e: self._scroll_carousel(-1))
+        self._carousel_canvas.bind("<Right>", lambda _e: self._scroll_carousel(1))
+        self._carousel_canvas.bind("<Button-1>", lambda _e: self._carousel_canvas.focus_set())
+        self._carousel_canvas.configure(xscrollincrement=CAROUSEL_CELL_WIDTH)
+
+        inner = ttk.Frame(self._carousel_canvas)
+        inner.bind("<Configure>", lambda e: self._carousel_canvas.configure(scrollregion=self._carousel_canvas.bbox("all")))
+        self._carousel_canvas.create_window((0, 0), window=inner, anchor="nw")
+        self._carousel_canvas.configure(xscrollcommand=self._on_carousel_xscroll)
+
+        right_btn = ttk.Button(carousel, text="›", width=3, command=lambda: self._scroll_carousel(1))
+        right_btn.pack(side="left", padx=(6, 0))
+        Tooltip(right_btn, "Photo suivante")
+
+        for index, photo in enumerate(photos):
+            cell = ttk.Frame(inner, padding=5, width=CAROUSEL_CELL_WIDTH)
             cell.pack(side="left")
             thumb = self._load_thumbnail(photo.path)
             if thumb is not None:
@@ -114,9 +186,7 @@ class ConfirmationWindow(tk.Toplevel):
                 image_container.pack()
                 thumb_label = ttk.Label(image_container, image=thumb)
                 thumb_label.pack()
-                thumb_label.bind(
-                    "<Double-Button-1>", lambda e, p=photo.path: ImageViewerWindow(self, p)
-                )
+                thumb_label.bind("<Double-Button-1>", lambda e, p=photo.path: ImageViewerWindow(self, p))
                 zoom_btn = tk.Label(
                     image_container,
                     text="🔍",
@@ -127,31 +197,130 @@ class ConfirmationWindow(tk.Toplevel):
                 )
                 zoom_btn.place(relx=1.0, rely=0.0, anchor="ne", x=-3, y=3)
                 zoom_btn.bind("<Button-1>", lambda e, p=photo.path: ImageViewerWindow(self, p))
+                Tooltip(zoom_btn, "Cliquer pour zoomer")
             else:
                 ttk.Label(cell, text="(illisible)", width=20, anchor="center").pack(ipady=60)
             caption = photo.capture_dt.strftime("%H:%M:%S") if photo.capture_dt else photo.path.name
-            ttk.Label(cell, text=caption).pack()
+            ttk.Label(cell, text=caption, style="Mono.TLabel").pack()
 
-        # -- tags -------------------------------------------------------
-        tags_frame = ttk.LabelFrame(self, text="Tags", padding=10)
-        tags_frame.pack(fill="x", padx=10, pady=(0, 10))
+        self._carousel_page_count = max(1, len(photos))
+        dots_row = ttk.Frame(section)
+        dots_row.pack(pady=(8, 0))
+        palette = theme.current_palette()
+        for _ in photos:
+            dot = tk.Frame(dots_row, width=6, height=6, background=palette.line)
+            dot.pack(side="left", padx=3)
+            self._carousel_dots.append(dot)
+        if self._carousel_dots:
+            self._carousel_dots[0].configure(background=palette.accent, width=16)
+
+    def _on_carousel_xscroll(self, first: str, last: str) -> None:
+        if not self._carousel_dots or self._carousel_page_count <= 0:
+            return
+        index = round(float(first) * self._carousel_page_count)
+        index = max(0, min(index, len(self._carousel_dots) - 1))
+        palette = theme.current_palette()
+        for i, dot in enumerate(self._carousel_dots):
+            if i == index:
+                dot.configure(background=palette.accent, width=16)
+            else:
+                dot.configure(background=palette.line, width=6)
+
+    def _scroll_carousel(self, direction: int) -> None:
+        self._carousel_canvas.xview_scroll(direction, "units")
+
+    # -- champs patient -------------------------------------------------
+    def _build_fields_section(self, parent: tk.Misc) -> None:
+        section = ttk.Frame(parent)
+        section.pack(fill="x", pady=(0, 14))
+        section.columnconfigure(0, weight=1)
+        section.columnconfigure(1, weight=1)
+
+        ipp_block = ttk.Frame(section)
+        ipp_block.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        ttk.Label(ipp_block, text="IPP", style="Muted.TLabel").pack(anchor="w")
+        ipp_row = ttk.Frame(ipp_block)
+        ipp_row.pack(fill="x", pady=(2, 0))
+        self._ipp_var = tk.StringVar(value=self.session.ipp or "")
+        self._ipp_var.trace_add("write", lambda *_a: self._refresh_dynamic())
+        self._ipp_entry = ttk.Entry(ipp_row, textvariable=self._ipp_var, font=theme.FONT_MONO)
+        self._ipp_entry.pack(side="left", fill="x", expand=True)
+        self._ipp_status = tk.Label(ipp_row, font=theme.FONT_BODY_BOLD, padx=6)
+        self._ipp_status.pack(side="left")
+        self._ipp_hint = ttk.Label(ipp_block, text="", style="Muted.TLabel")
+        self._ipp_hint.pack(anchor="w", pady=(3, 0))
+
+        date_block = ttk.Frame(section)
+        date_block.grid(row=0, column=1, sticky="ew", padx=(10, 0))
+        ttk.Label(date_block, text="Date de prise de vue (JJ/MM/AAAA)", style="Muted.TLabel").pack(anchor="w")
+        date_row = ttk.Frame(date_block)
+        date_row.pack(fill="x", pady=(2, 0))
+        initial_date = self.session.session_date.strftime("%d/%m/%Y") if self.session.session_date else ""
+        self._date_var = tk.StringVar(value=initial_date)
+        self._date_var.trace_add("write", lambda *_a: self._refresh_dynamic())
+        self._date_entry = ttk.Entry(date_row, textvariable=self._date_var, font=theme.FONT_MONO)
+        self._date_entry.pack(side="left", fill="x", expand=True)
+        self._date_status = tk.Label(date_row, font=theme.FONT_BODY_BOLD, padx=6)
+        self._date_status.pack(side="left")
+        self._date_hint = ttk.Label(date_block, text="", style="Muted.TLabel")
+        self._date_hint.pack(anchor="w", pady=(3, 0))
+
+    def _build_folder_preview(self, parent: tk.Misc) -> None:
+        preview = ttk.Frame(parent, style="Preview.TFrame", padding=(12, 9))
+        preview.pack(fill="x", pady=(0, 16))
+        ttk.Label(preview, text="📁 Le dossier sera nommé :", style="MutedSurface.TLabel").pack(side="left")
+        self._folder_preview_label = ttk.Label(preview, text="", style="MonoAccent.TLabel")
+        self._folder_preview_label.pack(side="left", padx=(8, 0))
+
+    # -- tags -------------------------------------------------------
+    def _build_tags_section(self, parent: tk.Misc) -> None:
+        tags_frame = ttk.LabelFrame(parent, text="Tags", padding=10)
+        tags_frame.pack(fill="x", pady=(0, 4))
 
         self._available_tags = tags_store.load_tags(self.config.tags_file)
+        tag_categories = tags_store.load_tags_with_categories(self.config.tags_file)
+        category_colors = theme.assign_category_colors(list(dict.fromkeys(tag_categories.values())))
+
         tags_header = ttk.Frame(tags_frame)
         tags_header.pack(fill="x")
-        ttk.Button(tags_header, text="Modifier la liste des tags", command=self._open_tags_file).pack(
-            side="right"
-        )
+        edit_btn = ttk.Button(tags_header, text="Modifier la liste des tags", command=self._open_tags_file)
+        edit_btn.pack(side="right")
+        Tooltip(edit_btn, "Ouvre tags.txt dans l'éditeur par défaut")
 
-        self._tag_picker = TagPicker(tags_frame, self._available_tags)
+        self._tag_picker = TagPicker(
+            tags_frame,
+            self._available_tags,
+            tag_categories=tag_categories,
+            category_colors=category_colors,
+            on_change=self._refresh_dynamic,
+        )
         self._tag_picker.pack(fill="x", pady=(6, 0))
 
-        # -- boutons ------------------------------------------------------
-        buttons = ttk.Frame(self, padding=10)
+    # -- actions ------------------------------------------------------
+    def _build_actions(self) -> None:
+        actions_wrap = ttk.Frame(self)
+        actions_wrap.pack(fill="x", side="bottom")
+
+        self._progress_row = ttk.Frame(actions_wrap, padding=(16, 0))
+        self._progress_label = ttk.Label(self._progress_row, text="", style="Muted.TLabel")
+        self._progress_label.pack(anchor="w")
+        self._progress_bar = ttk.Progressbar(self._progress_row, mode="determinate")
+        self._progress_bar.pack(fill="x", pady=(2, 8))
+        # Masquée par défaut : affichée uniquement pendant le déplacement.
+
+        buttons = ttk.Frame(actions_wrap, padding=(16, 10))
         buttons.pack(fill="x")
-        ttk.Button(buttons, text="Valider et déplacer", command=self._on_validate).pack(side="left")
-        ttk.Button(buttons, text="Annuler", command=self._on_cancel).pack(side="left", padx=8)
-        ttk.Button(buttons, text="Classer en non identifié", command=self._on_unidentified).pack(side="right")
+        self._validate_btn = ttk.Button(
+            buttons, text="Valider et déplacer", style="Primary.TButton", command=self._on_validate
+        )
+        self._validate_btn.pack(side="left")
+        cancel_btn = ttk.Button(buttons, text="Annuler", command=self._on_cancel)
+        cancel_btn.pack(side="left", padx=8)
+        Tooltip(cancel_btn, "Fermer sans déplacer les photos (raccourci : Échap)")
+        unidentified_btn = ttk.Button(
+            buttons, text="Classer en non identifié", style="Warn.TButton", command=self._on_unidentified
+        )
+        unidentified_btn.pack(side="right")
 
     def _load_thumbnail(self, path: Path) -> Optional[ImageTk.PhotoImage]:
         try:
@@ -177,7 +346,7 @@ class ConfirmationWindow(tk.Toplevel):
                 "Erreur", f"Impossible d'ouvrir le fichier :\n{self.config.tags_file}", parent=self
             )
 
-    # -- actions ----------------------------------------------------------
+    # -- validation en direct -------------------------------------------
     def _collect_tags(self) -> list[str]:
         return self._tag_picker.get_selected_tags()
 
@@ -191,6 +360,69 @@ class ConfirmationWindow(tk.Toplevel):
             except ValueError:
                 continue
         return None
+
+    def _refresh_dynamic(self) -> None:
+        if not hasattr(self, "_ipp_status"):
+            return  # appelé une fois pendant la construction, avant que tout existe
+        palette = theme.current_palette()
+
+        ipp = self._ipp_var.get().strip()
+        ipp_valid = bool(ipp)
+        self._ipp_entry.configure(style="Valid.TEntry" if ipp_valid else "Invalid.TEntry")
+        self._ipp_status.configure(
+            text="✓" if ipp_valid else "!", foreground=palette.good if ipp_valid else palette.danger,
+            background=palette.paper,
+        )
+        self._ipp_hint.configure(
+            text="IPP prêt." if ipp_valid else "Saisissez l'IPP du patient.",
+            foreground=palette.good if ipp_valid else palette.danger,
+        )
+
+        date = self._parse_date()
+        date_valid = date is not None
+        self._date_entry.configure(style="Valid.TEntry" if date_valid else "Invalid.TEntry")
+        self._date_status.configure(
+            text="✓" if date_valid else "!", foreground=palette.good if date_valid else palette.danger,
+            background=palette.paper,
+        )
+        self._date_hint.configure(
+            text="Date valide." if date_valid else "Date invalide ou manquante (JJ/MM/AAAA).",
+            foreground=palette.good if date_valid else palette.danger,
+        )
+
+        tags = self._collect_tags()
+        ready = ipp_valid and date_valid
+        if ready:
+            folder_name = mover.build_folder_name(ipp, tags, date)
+            self._folder_preview_label.configure(text=folder_name)
+        else:
+            self._folder_preview_label.configure(text="— complétez l'IPP et la date pour voir le nom du dossier —")
+
+        self._validate_btn.state(["!disabled" if ready else "disabled"])
+
+        self._stepper.set_states(
+            [
+                "done",
+                "done" if ready else "active",
+                "done" if tags else ("active" if ready else "todo"),
+                "active" if ready else "todo",
+            ]
+        )
+
+    # -- actions ----------------------------------------------------------
+    def _show_progress(self, total: int) -> None:
+        self._progress_bar.configure(maximum=max(total, 1), value=0)
+        self._progress_label.configure(text=f"Déplacement de {total} photo(s)…")
+        self._progress_row.pack(fill="x", before=self._validate_btn.master)
+        self.update_idletasks()
+
+    def _update_progress(self, done: int, total: int) -> None:
+        self._progress_bar.configure(value=done)
+        self._progress_label.configure(text=f"Déplacement en cours… {done}/{total}")
+        self.update_idletasks()
+
+    def _hide_progress(self) -> None:
+        self._progress_row.pack_forget()
 
     def _on_validate(self) -> None:
         ipp = self._ipp_var.get().strip()
@@ -212,7 +444,13 @@ class ConfirmationWindow(tk.Toplevel):
         dest_dir = self.config.shared_folder / folder_name
         photo_paths = [p.path for p in self.session.sorted_photos()]
 
-        if not mover.move_session(photo_paths, dest_dir):
+        self._show_progress(len(photo_paths))
+        try:
+            ok = mover.move_session(photo_paths, dest_dir, on_progress=self._update_progress)
+        finally:
+            self._hide_progress()
+
+        if not ok:
             messagebox.showerror(
                 "Dossier partagé inaccessible",
                 "Impossible d'accéder au dossier partagé. Les photos restent dans le dossier "
@@ -255,7 +493,13 @@ class ConfirmationWindow(tk.Toplevel):
         dest_dir = self.config.unidentified_folder / timestamp
         photo_paths = [p.path for p in self.session.sorted_photos()]
 
-        if not mover.move_session(photo_paths, dest_dir):
+        self._show_progress(len(photo_paths))
+        try:
+            ok = mover.move_session(photo_paths, dest_dir, on_progress=self._update_progress)
+        finally:
+            self._hide_progress()
+
+        if not ok:
             messagebox.showerror(
                 "Dossier partagé inaccessible",
                 "Impossible d'accéder au dossier partagé. Les photos restent dans le dossier entrant.",

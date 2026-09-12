@@ -75,6 +75,25 @@ le dossier entrant (mise à jour automatique toutes les
 directement le dossier entrant et le dossier partagé dans l'explorateur de
 fichiers du système.
 
+### Interface
+
+- **Recherche et tri** : une barre de recherche filtre par nom de fichier ;
+  un menu déroulant trie par date de prise de vue (regroupement automatique
+  par jour), nom de fichier ou ordre d'arrivée.
+- **Sélection rapide** : boutons « Tout sélectionner », « Aucune »,
+  « Inverser », en plus des cases à cocher et du glisser-déposer.
+- **Vue liste ou grille**, avec un curseur de taille des vignettes en mode
+  grille.
+- **Thème clair/sombre** (bouton ☀︎/☾) et **taille du texte réglable**
+  (A-/A/A+) dans la barre d'outils.
+- **Fenêtre de session** : indicateur d'avancement (photos → patient/date →
+  tags → confirmation), validation de l'IPP et de la date en temps réel,
+  aperçu du nom de dossier final avant validation, navigation des photos par
+  flèches, et pastille de couleur par catégorie de tag (déduite des sections
+  du fichier `tags.txt`).
+- Une notification discrète confirme la création de la session, sans
+  bloquer l'interface.
+
 ### Icône cliquable (macOS)
 
 Pour éviter de repasser par le terminal à chaque utilisation, deux
