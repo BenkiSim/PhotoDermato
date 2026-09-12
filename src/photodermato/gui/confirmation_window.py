@@ -15,7 +15,7 @@ from ..session import Session
 from . import theme
 from .image_viewer import ImageViewerWindow
 from .tag_picker import TagPicker
-from .widgets import Tooltip
+from .widgets import HoverPreview, Tooltip
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +167,14 @@ class ConfirmationWindow(tk.Toplevel):
         self._carousel_canvas.bind("<Right>", lambda _e: self._scroll_carousel(1))
         self._carousel_canvas.bind("<Button-1>", lambda _e: self._carousel_canvas.focus_set())
         self._carousel_canvas.configure(xscrollincrement=CAROUSEL_CELL_WIDTH)
+        # Molette/trackpad : le défilement vertical naturel du trackpad fait
+        # défiler ce bandeau horizontal (pratique courante pour les listes
+        # horizontales), sans avoir besoin de maintenir Maj.
+        self._carousel_canvas.bind(
+            "<MouseWheel>", lambda e: self._scroll_carousel(-1 if e.delta > 0 else 1)
+        )
+        self._carousel_canvas.bind("<Button-4>", lambda _e: self._scroll_carousel(-1))
+        self._carousel_canvas.bind("<Button-5>", lambda _e: self._scroll_carousel(1))
 
         inner = ttk.Frame(self._carousel_canvas)
         inner.bind("<Configure>", lambda e: self._carousel_canvas.configure(scrollregion=self._carousel_canvas.bbox("all")))
@@ -187,6 +195,7 @@ class ConfirmationWindow(tk.Toplevel):
                 thumb_label = ttk.Label(image_container, image=thumb)
                 thumb_label.pack()
                 thumb_label.bind("<Double-Button-1>", lambda e, p=photo.path: ImageViewerWindow(self, p))
+                HoverPreview(thumb_label, photo.path)
                 zoom_btn = tk.Label(
                     image_container,
                     text="🔍",
@@ -439,6 +448,12 @@ class ConfirmationWindow(tk.Toplevel):
             )
             return
 
+        # Un tag tapé dans la barre de recherche mais jamais confirmé par
+        # Entrée/clic (oubli fréquent) était jusqu'ici silencieusement
+        # ignoré : ni utilisé dans le nom du dossier, ni proposé à
+        # l'enregistrement dans tags.txt. On le valide donc explicitement
+        # ici, juste avant de collecter les tags.
+        self._tag_picker.commit_pending_input()
         tags = self._collect_tags()
         folder_name = mover.build_folder_name(ipp, tags, date)
         dest_dir = self.config.shared_folder / folder_name

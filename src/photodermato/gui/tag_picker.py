@@ -101,6 +101,14 @@ class TagPicker(ttk.Frame):
         self._refresh_listbox(self._search_var.get())
 
     def _on_enter(self, _event: tk.Event) -> None:
+        self.commit_pending_input()
+
+    def commit_pending_input(self) -> None:
+        """Ajoute comme tag le texte encore présent dans la barre de
+        recherche, s'il y en a, sans attendre que l'utilisateur appuie sur
+        Entrée. Appelé avant de valider une session : un tag tapé mais non
+        confirmé ne doit pas être silencieusement perdu (et donc jamais
+        proposé à l'enregistrement dans tags.txt)."""
         text = self._search_var.get().strip()
         if not text:
             return

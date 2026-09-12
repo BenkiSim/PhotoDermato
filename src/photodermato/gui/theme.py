@@ -27,7 +27,7 @@ class Palette:
     danger_soft: str
 
 
-LIGHT = Palette(
+PALETTE = Palette(
     ink="#1B211F",
     paper="#F7F4EF",
     surface="#FFFFFF",
@@ -44,25 +44,6 @@ LIGHT = Palette(
     warn_soft="#F7ECDC",
     danger="#AE3B32",
     danger_soft="#F8E7E4",
-)
-
-DARK = Palette(
-    ink="#EAE6DD",
-    paper="#12191A",
-    surface="#1A2322",
-    surface_muted="#212B29",
-    line="#2B3634",
-    muted="#98A29C",
-    accent="#49B0A4",
-    accent_strong="#6BC4B9",
-    accent_soft="#1C3230",
-    accent_ink="#052220",
-    good="#5FBF7E",
-    good_soft="#1C3324",
-    warn="#D79A4B",
-    warn_soft="#3A2E1C",
-    danger="#E17A70",
-    danger_soft="#3A211E",
 )
 
 # Palette réservée aux pastilles de catégorie de tags (distincte de la
@@ -93,69 +74,32 @@ def assign_category_colors(categories: list[str]) -> dict[str, str]:
 
 
 # -- polices --------------------------------------------------------------
-# Objets Font nommés et partagés entre tous les widgets : changer leur
-# taille via set_scale() met à jour l'affichage instantanément, sans
-# reconstruire l'interface (bouton "taille du texte").
-_SCALES = {"small": 0.88, "normal": 1.0, "large": 1.18}
-_BASE_SIZES = {"body": 10, "heading": 15, "mono": 10, "small": 9}
-
 FONT_BODY: Optional[tkfont.Font] = None
 FONT_BODY_BOLD: Optional[tkfont.Font] = None
 FONT_HEADING: Optional[tkfont.Font] = None
 FONT_MONO: Optional[tkfont.Font] = None
 FONT_SMALL: Optional[tkfont.Font] = None
 
-_current_scale_name = "normal"
-_current_palette: Palette = LIGHT
-
 
 def init_fonts(root: tk.Misc) -> None:
     """À appeler une seule fois, juste après la création de la fenêtre
     racine (les objets Font ont besoin d'un interpréteur Tk existant)."""
     global FONT_BODY, FONT_BODY_BOLD, FONT_HEADING, FONT_MONO, FONT_SMALL
-    FONT_BODY = tkfont.Font(root=root, family="TkDefaultFont", size=_BASE_SIZES["body"])
-    FONT_BODY_BOLD = tkfont.Font(root=root, family="TkDefaultFont", size=_BASE_SIZES["body"], weight="bold")
-    FONT_HEADING = tkfont.Font(root=root, family="TkDefaultFont", size=_BASE_SIZES["heading"], weight="bold")
-    FONT_MONO = tkfont.Font(root=root, family="Courier New", size=_BASE_SIZES["mono"])
-    FONT_SMALL = tkfont.Font(root=root, family="TkDefaultFont", size=_BASE_SIZES["small"])
-    set_scale("normal")
-
-
-def set_scale(name: str) -> None:
-    """Ajuste la taille de tous les textes de l'application (bouton
-    A-/A/A+ de la barre d'outils)."""
-    global _current_scale_name
-    if name not in _SCALES or FONT_BODY is None:
-        return
-    _current_scale_name = name
-    factor = _SCALES[name]
-    for font_obj, base_key in (
-        (FONT_BODY, "body"),
-        (FONT_BODY_BOLD, "body"),
-        (FONT_HEADING, "heading"),
-        (FONT_MONO, "mono"),
-        (FONT_SMALL, "small"),
-    ):
-        if font_obj is not None:
-            font_obj.configure(size=max(7, round(_BASE_SIZES[base_key] * factor)))
-
-
-def current_scale() -> str:
-    return _current_scale_name
+    FONT_BODY = tkfont.Font(root=root, family="TkDefaultFont", size=10)
+    FONT_BODY_BOLD = tkfont.Font(root=root, family="TkDefaultFont", size=10, weight="bold")
+    FONT_HEADING = tkfont.Font(root=root, family="TkDefaultFont", size=15, weight="bold")
+    FONT_MONO = tkfont.Font(root=root, family="Courier New", size=10)
+    FONT_SMALL = tkfont.Font(root=root, family="TkDefaultFont", size=9)
 
 
 def current_palette() -> Palette:
-    return _current_palette
+    return PALETTE
 
 
-def apply_theme(root: tk.Tk, dark: bool) -> ttk.Style:
-    """(Ré)applique la palette claire ou sombre à toute l'application. Peut
-    être appelée à nouveau à tout moment (bascule jour/nuit) : les widgets
-    existants utilisant les styles nommés ci-dessous se mettent à jour
-    immédiatement."""
-    global _current_palette
-    palette = DARK if dark else LIGHT
-    _current_palette = palette
+def apply_theme(root: tk.Tk) -> ttk.Style:
+    """Applique la palette et la typographie à toute l'application. Thème
+    unique (pas de bascule clair/sombre) pour garder l'interface simple."""
+    palette = PALETTE
 
     style = ttk.Style(root)
     try:
@@ -198,13 +142,10 @@ def apply_theme(root: tk.Tk, dark: bool) -> ttk.Style:
 
     style.configure("Toolbar.TFrame", background=palette.surface_muted)
     style.configure("SelectionBar.TFrame", background=palette.paper)
-    style.configure("Card.TFrame", background=palette.surface, bordercolor=palette.line, relief="solid", borderwidth=1)
-    style.configure(
-        "Selected.TFrame", background=palette.accent_soft, bordercolor=palette.accent, relief="solid", borderwidth=2
-    )
-    style.configure("Hover.TFrame", background=palette.surface, bordercolor=palette.muted, relief="solid", borderwidth=1)
-    style.configure("DangerBanner.TFrame", background=palette.danger_soft)
-    style.configure("WarnBanner.TFrame", background=palette.warn_soft)
+
+    # Lignes de la liste principale : fond plat, sans bordure ni relief.
+    style.configure("Row.TFrame", background=palette.paper, borderwidth=0, relief="flat")
+    style.configure("RowSelected.TFrame", background=palette.accent_soft, borderwidth=0, relief="flat")
     style.configure("Preview.TFrame", background=palette.surface_muted)
 
     style.configure("Muted.TLabel", background=palette.paper, foreground=palette.muted, font=FONT_SMALL)
@@ -227,19 +168,18 @@ def apply_theme(root: tk.Tk, dark: bool) -> ttk.Style:
     style.configure("Valid.TEntry", fieldbackground=palette.good_soft, bordercolor=palette.good)
     style.configure("Invalid.TEntry", fieldbackground=palette.danger_soft, bordercolor=palette.danger)
 
-    style.configure("TCheckbutton", background=palette.surface, foreground=palette.ink, font=FONT_BODY)
+    style.configure("TCheckbutton", background=palette.paper, foreground=palette.ink, font=FONT_BODY)
     style.map(
         "TCheckbutton",
         # L'état ttk "selected" ici correspond à "case cochée" (pas à notre
-        # style Selected.TFrame) : sans ce map explicite, le thème clam
-        # retombe sur un fond clair par défaut même en thème sombre.
-        background=[("selected", palette.accent_soft), ("!selected", palette.surface)],
+        # style RowSelected.TFrame) : sans ce map explicite, le thème clam
+        # retombe sur un fond clair par défaut.
+        background=[("selected", palette.accent_soft), ("!selected", palette.paper)],
         foreground=[("selected", palette.ink), ("disabled", palette.muted)],
     )
     style.configure(
         "TCombobox", fieldbackground=palette.surface, foreground=palette.ink, background=palette.surface
     )
-    style.configure("Horizontal.TScale", background=palette.surface_muted)
     style.configure(
         "TScrollbar", background=palette.surface_muted, troughcolor=palette.paper, bordercolor=palette.line
     )
@@ -248,6 +188,5 @@ def apply_theme(root: tk.Tk, dark: bool) -> ttk.Style:
     style.configure(
         "TProgressbar", background=palette.accent, troughcolor=palette.surface_muted, bordercolor=palette.line
     )
-    style.configure("TNotebook", background=palette.paper, bordercolor=palette.line)
 
     return style
