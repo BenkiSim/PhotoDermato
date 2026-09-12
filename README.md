@@ -77,29 +77,38 @@ fichiers du système.
 
 ### Icône cliquable (macOS)
 
-Pour éviter de repasser par le terminal à chaque utilisation, le dossier
-`macos-app/PhotoDermato.app` fourni dans le dépôt est une petite
-application cliquable qui active l'environnement virtuel et lance
-`photodermato` automatiquement. Elle suppose une installation standard
-dans `~/Documents/PhotoDermato` (avec `.venv` au même endroit) — modifiez
-la variable `APP_DIR` dans `Contents/MacOS/launch.sh` si votre
-installation se trouve ailleurs.
+Pour éviter de repasser par le terminal à chaque utilisation, deux
+lanceurs sont fournis dans `macos-app/` :
+
+**`PhotoDermato.command` (recommandé)** — un script qui s'exécute à
+l'intérieur du Terminal quand on double-clique dessus. C'est l'option
+fiable : macOS applique aux bundles `.app` non signés des restrictions
+d'accès au dossier Documents (translocation, TCC) qui provoquent des
+erreurs de permission ; un `.command` s'exécute via Terminal.app, qui
+n'a pas ce problème.
 
 Pour l'utiliser :
-1. Copiez le dossier `PhotoDermato.app` où vous voulez (Bureau,
-   Applications, etc.).
-2. Au premier lancement, macOS affiche un avertissement car
-   l'application n'est pas signée par un développeur identifié :
-   **clic droit sur l'icône → « Ouvrir »**, puis confirmez. Les lancements
-   suivants se font par simple double-clic.
-3. En cas d'erreur au lancement, un message s'affiche et le détail est
-   écrit dans `photodermato_launch.log` (dans le dossier de
-   l'application).
+1. Copiez `PhotoDermato.command` où vous voulez (Bureau, etc.). Modifiez
+   la variable `APP_DIR` en haut du fichier si votre installation n'est
+   pas dans `~/Documents/PhotoDermato`.
+2. Premier lancement : clic droit → « Ouvrir » (avertissement de
+   sécurité standard pour un script téléchargé), puis confirmez. Les
+   lancements suivants se font par simple double-clic.
+3. Une fenêtre de Terminal s'ouvre et affiche les messages ; elle se
+   ferme avec l'application, ou reste ouverte avec un message d'erreur
+   en cas de problème.
 
-Vous pouvez lui donner une icône personnalisée : sélectionnez une image,
-copiez-la (Cmd+C), puis dans le Finder sélectionnez `PhotoDermato.app`,
-faites Cmd+I, cliquez sur la petite icône en haut à gauche du panneau
-d'informations, et collez (Cmd+V).
+Vous pouvez lui donner une icône personnalisée comme à n'importe quel
+fichier : sélectionnez une image, copiez-la (Cmd+C), puis dans le Finder
+sélectionnez `PhotoDermato.command`, faites Cmd+I, cliquez sur la petite
+icône en haut à gauche du panneau d'informations, et collez (Cmd+V).
+
+**`PhotoDermato.app`** — une vraie application sans fenêtre de Terminal
+visible. À éviter pour l'instant : selon la configuration de sécurité du
+Mac, macOS peut refuser l'accès au dossier Documents à cette application
+non signée (`PermissionError` / `Operation not permitted`), sans
+solution fiable pour un bundle non signé. Le `.command` ci-dessus fait
+le même travail sans ce risque.
 
 ## Créer une session
 
