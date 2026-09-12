@@ -6,18 +6,25 @@
 # ~/Documents/PhotoDermato/.venv (installation standard suivie jusqu'ici).
 # Si votre installation se trouve ailleurs, changez la ligne APP_DIR
 # ci-dessous.
+#
+# On appelle l'exécutable du venv par son chemin complet plutôt que de
+# faire "source .venv/bin/activate" : une app lancée depuis le Finder
+# n'a pas le même environnement qu'un terminal, et le PATH mis à jour
+# par l'activation n'est pas toujours pris en compte pour trouver la
+# commande ensuite.
 
 set -u
 
 APP_DIR="$HOME/Documents/PhotoDermato"
 LOG_FILE="$APP_DIR/photodermato_launch.log"
+PHOTODERMATO_BIN="$APP_DIR/.venv/bin/photodermato"
 
 show_error() {
     osascript -e "display alert \"PhotoDermato\" message \"$1\" as critical" >/dev/null 2>&1
 }
 
-if [ ! -f "$APP_DIR/.venv/bin/activate" ]; then
-    show_error "Environnement introuvable dans ~/Documents/PhotoDermato. Vérifiez que l'application y est bien installée (dossier .venv manquant)."
+if [ ! -x "$PHOTODERMATO_BIN" ]; then
+    show_error "Application introuvable dans ~/Documents/PhotoDermato/.venv/bin. Vérifiez que l'environnement virtuel y est bien installé."
     exit 1
 fi
 
@@ -26,10 +33,7 @@ cd "$APP_DIR" || {
     exit 1
 }
 
-# shellcheck disable=SC1091
-source "$APP_DIR/.venv/bin/activate"
-
-photodermato --config config.json >> "$LOG_FILE" 2>&1
+"$PHOTODERMATO_BIN" --config config.json >> "$LOG_FILE" 2>&1
 STATUS=$?
 
 if [ $STATUS -ne 0 ]; then
