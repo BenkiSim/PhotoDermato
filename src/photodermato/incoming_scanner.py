@@ -45,6 +45,15 @@ class IncomingScanner:
         # que pour détecter les fichiers disparus.
         self.last_candidates: set[Path] = set()
 
+    @property
+    def pending_count(self) -> int:
+        """Nombre de fichiers vus mais pas encore jugés stables (taille pas
+        encore confirmée inchangée sur `stability_checks` appels
+        consécutifs) : probablement un transfert encore en cours. Permet à
+        l'appelant de proposer une nouvelle vérification bornée sans avoir
+        à scanner en continu en arrière-plan."""
+        return len(self._pending)
+
     def list_candidates(self) -> list[Path]:
         """Tous les fichiers image actuellement présents dans le dossier
         entrant (stables ou non), pour permettre de détecter ceux qui ont

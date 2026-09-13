@@ -81,8 +81,11 @@ class ConfirmationWindow(tk.Toplevel):
     """Fenêtre de confirmation d'une session (sélection manuelle de photos
     faite dans la fenêtre principale) : vignettes, IPP, date, tags.
 
-    `on_resolved(action, session)` est appelé à la fermeture, avec
-    action = "validated" | "cancelled" | "unidentified".
+    `on_resolved(action, session, removed_photos)` est appelé à la
+    fermeture, avec action = "validated" | "cancelled" | "unidentified".
+    `removed_photos` liste les photos retirées de la session en cours de
+    route (bouton ✕ sur une vignette) : ni déplacées ni supprimées, elles
+    doivent redevenir disponibles/décochées dans la fenêtre principale.
     """
 
     def __init__(
@@ -90,7 +93,7 @@ class ConfirmationWindow(tk.Toplevel):
         master: tk.Misc,
         session: Session,
         config: Config,
-        on_resolved: Callable[[str, Session], None],
+        on_resolved: Callable[[str, Session, list], None],
     ):
         super().__init__(master)
         self.session = session
@@ -99,6 +102,10 @@ class ConfirmationWindow(tk.Toplevel):
         self._thumbnail_refs: list[ImageTk.PhotoImage] = []
         self._carousel_dots: list[tk.Frame] = []
         self._carousel_page_count = 1
+        # Photos retirées de la session en cours de route (jugées non
+        # pertinentes) : ni déplacées, ni supprimées, elles redeviennent
+        # simplement disponibles/décochées dans la fenêtre principale.
+        self._removed_photos: list = []
 
         palette = theme.current_palette()
         self.configure(background=palette.paper)
@@ -151,13 +158,8 @@ class ConfirmationWindow(tk.Toplevel):
         header = ttk.Frame(section)
         header.pack(fill="x", pady=(0, 8))
         ttk.Label(header, text="Photos de la session", style="Heading.TLabel").pack(side="left")
-        span = ""
-        dated = [p.capture_dt for p in photos if p.capture_dt is not None]
-        if dated:
-            span = f"{min(dated):%H:%M:%S} – {max(dated):%H:%M:%S}"
-        ttk.Label(header, text=f"{len(photos)} photo(s)" + (f" · {span}" if span else ""), style="Muted.TLabel").pack(
-            side="left", padx=(10, 0)
-        )
+        self._photos_count_label = ttk.Label(header, text="", style="Muted.TLabel")
+        self._photos_count_label.pack(side="left", padx=(10, 0))
 
         carousel = ttk.Frame(section)
         carousel.pack(fill="x")
@@ -185,17 +187,42 @@ class ConfirmationWindow(tk.Toplevel):
         self._carousel_canvas.bind("<Button-4>", lambda _e: self._scroll_carousel(-1))
         self._carousel_canvas.bind("<Button-5>", lambda _e: self._scroll_carousel(1))
 
-        inner = ttk.Frame(self._carousel_canvas)
-        inner.bind("<Configure>", lambda e: self._carousel_canvas.configure(scrollregion=self._carousel_canvas.bbox("all")))
-        self._carousel_canvas.create_window((0, 0), window=inner, anchor="nw")
+        self._carousel_inner = ttk.Frame(self._carousel_canvas)
+        self._carousel_inner.bind(
+            "<Configure>", lambda e: self._carousel_canvas.configure(scrollregion=self._carousel_canvas.bbox("all"))
+        )
+        self._carousel_canvas.create_window((0, 0), window=self._carousel_inner, anchor="nw")
         self._carousel_canvas.configure(xscrollcommand=self._on_carousel_xscroll)
 
         right_btn = ttk.Button(carousel, text="›", width=3, command=lambda: self._scroll_carousel(1))
         right_btn.pack(side="left", padx=(6, 0))
         Tooltip(right_btn, "Photo suivante")
 
-        for index, photo in enumerate(photos):
-            cell = ttk.Frame(inner, padding=5, width=CAROUSEL_CELL_WIDTH)
+        self._dots_row = ttk.Frame(section)
+        self._dots_row.pack(pady=(8, 0))
+
+        self._populate_carousel(photos)
+
+    def _populate_carousel(self, photos: list) -> None:
+        """(Re)construit le bandeau de vignettes, les points de pagination
+        et le compteur, à partir de la liste de photos actuelle de la
+        session — appelé à la construction puis à chaque retrait d'une
+        photo jugée non pertinente."""
+        for widget in self._carousel_inner.winfo_children():
+            widget.destroy()
+        for widget in self._dots_row.winfo_children():
+            widget.destroy()
+        self._thumbnail_refs.clear()
+        self._carousel_dots.clear()
+
+        span = ""
+        dated = [p.capture_dt for p in photos if p.capture_dt is not None]
+        if dated:
+            span = f"{min(dated):%H:%M:%S} – {max(dated):%H:%M:%S}"
+        self._photos_count_label.configure(text=f"{len(photos)} photo(s)" + (f" · {span}" if span else ""))
+
+        for photo in photos:
+            cell = ttk.Frame(self._carousel_inner, padding=5, width=CAROUSEL_CELL_WIDTH)
             cell.pack(side="left")
             thumb = self._load_thumbnail(photo.path)
             if thumb is not None:
@@ -216,21 +243,46 @@ class ConfirmationWindow(tk.Toplevel):
                 zoom_btn.place(relx=1.0, rely=0.0, anchor="ne", x=-3, y=3)
                 zoom_btn.bind("<Button-1>", lambda e, p=photo.path: ImageViewerWindow(self, p))
                 Tooltip(zoom_btn, "Cliquer pour zoomer")
+
+                remove_btn = tk.Label(
+                    image_container,
+                    text="✕",
+                    background="#7a1f1f",
+                    foreground="white",
+                    cursor="hand2",
+                    padx=4,
+                )
+                remove_btn.place(relx=0.0, rely=0.0, anchor="nw", x=3, y=3)
+                remove_btn.bind("<Button-1>", lambda e, p=photo: self._remove_photo_from_session(p))
+                Tooltip(remove_btn, "Retirer cette photo de la session")
             else:
                 ttk.Label(cell, text="(illisible)", width=20, anchor="center").pack(ipady=60)
             caption = photo.capture_dt.strftime("%H:%M:%S") if photo.capture_dt else photo.path.name
             ttk.Label(cell, text=caption, style="Mono.TLabel").pack()
 
         self._carousel_page_count = max(1, len(photos))
-        dots_row = ttk.Frame(section)
-        dots_row.pack(pady=(8, 0))
         palette = theme.current_palette()
         for _ in photos:
-            dot = tk.Frame(dots_row, width=6, height=6, background=palette.line)
+            dot = tk.Frame(self._dots_row, width=6, height=6, background=palette.line)
             dot.pack(side="left", padx=3)
             self._carousel_dots.append(dot)
         if self._carousel_dots:
             self._carousel_dots[0].configure(background=palette.accent, width=16)
+
+    def _remove_photo_from_session(self, photo) -> None:
+        if len(self.session.photos) <= 1:
+            messagebox.showinfo(
+                "Impossible de retirer",
+                "Il doit rester au moins une photo dans la session. "
+                "Utilisez plutôt « Annuler » pour abandonner toute la session.",
+                parent=self,
+            )
+            return
+        if photo not in self.session.photos:
+            return
+        self.session.photos.remove(photo)
+        self._removed_photos.append(photo)
+        self._populate_carousel(self.session.sorted_photos())
 
     def _on_carousel_xscroll(self, first: str, last: str) -> None:
         if not self._carousel_dots or self._carousel_page_count <= 0:
@@ -486,7 +538,7 @@ class ConfirmationWindow(tk.Toplevel):
         self._offer_to_save_new_tags(tags)
 
         self.destroy()
-        self.on_resolved("validated", self.session)
+        self.on_resolved("validated", self.session, self._removed_photos)
 
     def _offer_to_save_new_tags(self, tags: list[str]) -> None:
         new_tags = [t for t in tags if t not in self._available_tags]
@@ -503,7 +555,7 @@ class ConfirmationWindow(tk.Toplevel):
 
     def _on_cancel(self) -> None:
         self.destroy()
-        self.on_resolved("cancelled", self.session)
+        self.on_resolved("cancelled", self.session, self._removed_photos)
 
     def _on_unidentified(self) -> None:
         if not messagebox.askyesno(
@@ -532,4 +584,4 @@ class ConfirmationWindow(tk.Toplevel):
             return
 
         self.destroy()
-        self.on_resolved("unidentified", self.session)
+        self.on_resolved("unidentified", self.session, self._removed_photos)

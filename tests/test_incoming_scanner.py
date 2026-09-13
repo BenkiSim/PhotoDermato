@@ -19,6 +19,41 @@ def test_file_only_reported_once_stable_for_configured_cycles(tmp_path: Path):
     assert scanner.poll_new_stable_files() == []  # déjà signalé, pas de doublon
 
 
+def test_pending_count_reflects_files_not_yet_stable(tmp_path: Path):
+    incoming = tmp_path / "incoming"
+    incoming.mkdir()
+    scanner = IncomingScanner(incoming, [".jpg"], stability_checks=1)
+
+    assert scanner.pending_count == 0
+
+    f = incoming / "a.jpg"
+    f.write_bytes(b"hello")
+
+    scanner.poll_new_stable_files()  # 1er cycle : taille pas encore confirmée
+    assert scanner.pending_count == 1
+
+    scanner.poll_new_stable_files()  # 2e cycle : confirmé stable, retiré des "en attente"
+    assert scanner.pending_count == 0
+
+
+def test_last_candidates_matches_a_single_directory_listing(tmp_path: Path):
+    incoming = tmp_path / "incoming"
+    incoming.mkdir()
+    scanner = IncomingScanner(incoming, [".jpg"], stability_checks=1)
+
+    f1 = incoming / "a.jpg"
+    f2 = incoming / "b.jpg"
+    f1.write_bytes(b"one")
+    f2.write_bytes(b"two")
+
+    scanner.poll_new_stable_files()
+    assert scanner.last_candidates == {f1, f2}
+
+    f1.unlink()
+    scanner.poll_new_stable_files()
+    assert scanner.last_candidates == {f2}
+
+
 def test_growing_file_resets_stability_count(tmp_path: Path):
     incoming = tmp_path / "incoming"
     incoming.mkdir()

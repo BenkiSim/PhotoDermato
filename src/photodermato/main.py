@@ -15,7 +15,7 @@ from .config import load_config
 from .gui import theme
 from .gui.confirmation_window import ConfirmationWindow
 from .gui.image_viewer import ImageViewerWindow
-from .gui.widgets import HoverPreview, ToastNotification, Tooltip
+from .gui.widgets import ToastNotification, Tooltip
 from .incoming_scanner import IncomingScanner
 from .logging_config import setup_logging
 from .session import Session, build_session
@@ -70,9 +70,12 @@ class App:
         self._sort_key = "date"
         self._last_refresh: Optional[datetime] = None
         self._search_after_id: Optional[str] = None
-        self._refresh_after_id: Optional[str] = None
         self._pending_new_paths: list[Path] = []
         self._thumbnail_batch_after_id: Optional[str] = None
+        self._load_progress_total = 0
+        self._load_progress_done = 0
+        self._loading = False
+        self._retry_count = 0
 
         self.root = tk.Tk()
         theme.init_fonts(self.root)
@@ -81,7 +84,12 @@ class App:
         self.root.geometry("980x760")
 
         self._build_widgets()
-        self._refresh_incoming()
+        # Pas de scan automatique au démarrage ni en continu : avec un
+        # dossier entrant qui a accumulé beaucoup de photos, ça pouvait
+        # donner l'impression d'un chargement infini dès l'ouverture. La
+        # fenêtre s'ouvre donc instantanément, vide, et c'est le bouton
+        # "Actualiser" qui déclenche (et lui seul) la vérification du
+        # dossier, avec une barre de progression pendant le chargement.
 
     def run(self) -> None:
         logger.info("PhotoDermato démarré (tri manuel).")
@@ -99,9 +107,9 @@ class App:
         open_shared_btn.pack(side="left", padx=(8, 0))
         Tooltip(open_shared_btn, "Ouvrir le dossier de destination des sessions validées")
 
-        refresh_btn = ttk.Button(toolbar, text="🔄 Actualiser", command=self._manual_refresh)
-        refresh_btn.pack(side="left", padx=(8, 0))
-        Tooltip(refresh_btn, "Revérifier le dossier entrant tout de suite, sans attendre le prochain cycle")
+        self._refresh_btn = ttk.Button(toolbar, text="🔄 Actualiser", command=self._manual_refresh)
+        self._refresh_btn.pack(side="left", padx=(8, 0))
+        Tooltip(self._refresh_btn, "Vérifier le dossier entrant et charger les nouvelles photos")
 
         self._search_var = tk.StringVar()
         self._search_var.trace_add("write", lambda *_a: self._schedule_relayout())
@@ -140,16 +148,29 @@ class App:
         ttk.Button(quick, text="Inverser", style="Link.TButton", command=self._invert_selection_visible).pack(
             side="left"
         )
+        ttk.Label(quick, text=" · ", style="Muted.TLabel").pack(side="left")
+        burst_btn = ttk.Button(
+            quick, text=f"🔗 Trouver une rafale (±{BURST_GAP_MINUTES} min)", style="Link.TButton",
+            command=self._find_one_burst,
+        )
+        burst_btn.pack(side="left")
+        Tooltip(
+            burst_btn,
+            "Cherche et coche un groupe de photos prises à moins de\n"
+            f"{BURST_GAP_MINUTES} minutes d'intervalle (calculé seulement au clic).",
+        )
         ttk.Label(
             selection_bar, text="Astuce : cliquez-glissez pour sélectionner plusieurs photos à la fois",
             style="Muted.TLabel",
         ).pack(side="right")
 
-        # Barre de suggestions de rafales : masquée tant qu'aucune rafale
-        # (photos rapprochées dans le temps, pas encore toutes cochées)
-        # n'est détectée. Recalculée à chaque changement de sélection ou de
-        # mise en page (voir _update_burst_suggestions).
-        self._burst_bar = ttk.Frame(self.root, padding=(10, 4), style="SelectionBar.TFrame")
+        # Barre de progression pendant le chargement (scan + vignettes) :
+        # masquée en dehors d'un rafraîchissement.
+        self._load_progress_frame = ttk.Frame(self.root, padding=(10, 6), style="SelectionBar.TFrame")
+        self._load_progress_label = ttk.Label(self._load_progress_frame, text="", style="Muted.TLabel")
+        self._load_progress_label.pack(anchor="w")
+        self._load_progress_bar = ttk.Progressbar(self._load_progress_frame, mode="determinate")
+        self._load_progress_bar.pack(fill="x", pady=(4, 0))
 
         content = ttk.Frame(self.root)
         content.pack(fill="both", expand=True, padx=8, pady=(0, 8))
@@ -185,8 +206,8 @@ class App:
         self._empty_label = ttk.Label(
             self._grid_frame,
             text=(
-                "Aucune photo pour le moment.\n"
-                "Déposez vos photos dans le dossier entrant surveillé :\n"
+                "Cliquez sur « 🔄 Actualiser » pour charger les photos du\n"
+                "dossier entrant surveillé :\n"
                 f"{self.config.incoming_folder}"
             ),
             padding=30,
@@ -257,7 +278,9 @@ class App:
         """Regroupe les photos actuellement affichées (recherche/filtre
         appliqué) dont la date de prise de vue est connue, par rafales :
         chaque groupe rassemble des photos prises à moins de
-        BURST_GAP_MINUTES d'intervalle les unes des autres."""
+        BURST_GAP_MINUTES d'intervalle les unes des autres. Calculé
+        uniquement à la demande (bouton "Trouver une rafale"), jamais en
+        continu."""
         dated = sorted(
             (p for p in self._filtered_paths() if self._capture_dt_cache.get(p) is not None),
             key=lambda p: self._capture_dt_cache[p],
@@ -277,41 +300,30 @@ class App:
             clusters.append(current)
         return clusters
 
-    def _update_burst_suggestions(self) -> None:
-        """Propose automatiquement de présélectionner les rafales détectées
-        (photos rapprochées dans le temps) qui ne sont pas encore
-        entièrement cochées. Un clic sur une suggestion coche toutes les
-        photos de cette rafale, prêtes pour "Créer une session"."""
-        for widget in self._burst_bar.winfo_children():
-            widget.destroy()
-
-        suggestions = [
-            cluster
-            for cluster in self._compute_time_clusters()
-            if len(cluster) >= 2 and any(not self._selected_vars[p].get() for p in cluster)
-        ]
-
-        if not suggestions:
-            self._burst_bar.pack_forget()
-            return
-
-        ttk.Label(self._burst_bar, text="📎 Rafales détectées : ", style="Muted.TLabel").pack(side="left")
-        for cluster in suggestions[:6]:  # au-delà, la barre deviendrait illisible
+    def _find_one_burst(self) -> None:
+        """Cherche, seulement au clic, un groupe de photos rapprochées dans
+        le temps pas encore entièrement coché, et le sélectionne. Un
+        nouveau clic (une fois ce groupe traité) en trouve un autre."""
+        for cluster in self._compute_time_clusters():
+            if len(cluster) < 2:
+                continue
+            if all(self._selected_vars[p].get() for p in cluster):
+                continue  # déjà entièrement sélectionné : rafale déjà traitée
+            for path in cluster:
+                self._selected_vars[path].set(1)
             dt = self._capture_dt_cache[cluster[0]]
-            day = _format_day_label(dt.date())
-            label = f"{day} {dt:%H:%M} · {len(cluster)} photos"
-            btn = ttk.Button(
-                self._burst_bar, text=label, style="Link.TButton",
-                command=lambda c=cluster: self._select_cluster(c),
+            ToastNotification(
+                self.root,
+                f"Rafale sélectionnée : {len(cluster)} photos ({_format_day_label(dt.date())} {dt:%H:%M}).",
+                kind="good",
             )
-            btn.pack(side="left", padx=(0, 10))
-            Tooltip(btn, "Cliquer pour cocher les photos de cette rafale")
-
-        self._burst_bar.pack(fill="x", before=self._content_frame)
-
-    def _select_cluster(self, cluster: list[Path]) -> None:
-        for path in cluster:
-            self._selected_vars[path].set(1)
+            return
+        messagebox.showinfo(
+            "Aucune rafale trouvée",
+            f"Aucun groupe de {BURST_GAP_MINUTES} minutes ou moins n'a été trouvé parmi les photos "
+            "affichées et pas encore entièrement cochées.",
+            parent=self.root,
+        )
 
     # -- sélection par glisser-déposer -------------------------------------
     # La sélection est mise à jour en direct pendant le glissement (et non
@@ -365,13 +377,20 @@ class App:
             self._selected_vars[path].set(1 if intersects else 0)
 
     # -- rafraîchissement du dossier entrant -----------------------------
+    # Volontairement sans minuterie : le dossier entrant n'est vérifié que
+    # lorsqu'on clique sur "Actualiser", jamais en continu en arrière-plan
+    # (avec beaucoup de photos accumulées, un scan + décodage de vignettes
+    # perpétuel donnait l'impression d'un chargement infini).
     def _manual_refresh(self) -> None:
-        """Revérifie le dossier entrant immédiatement (bouton "Actualiser"),
-        sans attendre le prochain cycle automatique."""
-        if self._refresh_after_id is not None:
-            self.root.after_cancel(self._refresh_after_id)
-            self._refresh_after_id = None
-        self._refresh_incoming()
+        if self._loading:
+            return
+        self._loading = True
+        self._retry_count = 0
+        self._refresh_btn.state(["disabled"])
+        self._show_load_progress("Vérification du dossier entrant…", indeterminate=True)
+        # Laisse la barre de progression s'afficher avant le scan (qui peut
+        # prendre un instant si le dossier contient beaucoup de fichiers).
+        self.root.after(1, self._refresh_incoming)
 
     def _refresh_incoming(self) -> None:
         try:
@@ -379,17 +398,13 @@ class App:
             candidates = self.scanner.last_candidates
         except Exception:
             logger.exception("Erreur pendant le rafraîchissement du dossier entrant.")
-            candidates, new_paths = set(), []
+            # candidates=None : on ignore la détection des disparus pour ce
+            # cycle plutôt que de vider toute la liste affichée à cause
+            # d'une erreur de lecture ponctuelle (permission, volume réseau
+            # temporairement indisponible...).
+            candidates, new_paths = None, []
 
-        # Reprogrammé tout de suite : le traitement des nouvelles photos
-        # ci-dessous peut être étalé sur plusieurs cycles d'événements (voir
-        # _process_thumbnail_batch) sans retarder la prochaine vérification
-        # du dossier entrant.
-        self._refresh_after_id = self.root.after(
-            max(1, self.config.poll_interval_seconds) * 1000, self._refresh_incoming
-        )
-
-        vanished = [p for p in self._ordered_paths if p not in candidates]
+        vanished = [p for p in self._ordered_paths if p not in candidates] if candidates is not None else []
         for path in vanished:
             self._remove_thumbnail(path)
 
@@ -397,12 +412,32 @@ class App:
 
         if new_paths:
             self._pending_new_paths.extend(new_paths)
+            self._load_progress_total = len(self._pending_new_paths)
+            self._load_progress_done = 0
             if self._thumbnail_batch_after_id is None:
                 self._process_thumbnail_batch()
-        elif vanished:
-            self._relayout()
         else:
-            self._update_selection_count()  # rafraîchit au moins l'horodatage
+            if vanished:
+                self._relayout()
+            else:
+                self._update_selection_count()  # rafraîchit au moins l'horodatage
+
+            # Un fichier tout juste arrivé doit être revu une deuxième fois
+            # avec une taille inchangée avant d'être jugé stable (transfert
+            # Syncthing terminé) : sans cela, un rafraîchissement manuel
+            # isolé ne montrerait rien pour un fichier encore "en cours".
+            # Une seule relance bornée (pas un scan continu) couvre le cas
+            # courant sans jamais tourner indéfiniment en arrière-plan.
+            if self.scanner.pending_count > 0 and self._retry_count < 5:
+                self._retry_count += 1
+                self._show_load_progress(
+                    f"{self.scanner.pending_count} fichier(s) semblent encore en cours de "
+                    "synchronisation, nouvelle vérification dans un instant…",
+                    indeterminate=True,
+                )
+                self.root.after(1500, self._refresh_incoming)
+            else:
+                self._end_loading()
 
     def _process_thumbnail_batch(self) -> None:
         """Ajoute les nouvelles vignettes par petits lots plutôt que toutes
@@ -415,12 +450,37 @@ class App:
         del self._pending_new_paths[:THUMBNAIL_BATCH_SIZE]
         for path in batch:
             self._add_thumbnail(path)
+        self._load_progress_done += len(batch)
+        self._show_load_progress(
+            f"Chargement des photos… {self._load_progress_done}/{self._load_progress_total}",
+            value=self._load_progress_done,
+            maximum=self._load_progress_total,
+        )
 
         if self._pending_new_paths:
             self._thumbnail_batch_after_id = self.root.after(1, self._process_thumbnail_batch)
         else:
             self._thumbnail_batch_after_id = None
             self._relayout()
+            self._end_loading()
+
+    def _show_load_progress(
+        self, text: str, *, indeterminate: bool = False, value: int = 0, maximum: int = 1
+    ) -> None:
+        self._load_progress_label.configure(text=text)
+        if indeterminate:
+            self._load_progress_bar.configure(mode="indeterminate", maximum=100)
+            self._load_progress_bar.start(12)
+        else:
+            self._load_progress_bar.stop()
+            self._load_progress_bar.configure(mode="determinate", maximum=max(maximum, 1), value=value)
+        self._load_progress_frame.pack(fill="x", before=self._content_frame)
+
+    def _end_loading(self) -> None:
+        self._loading = False
+        self._load_progress_bar.stop()
+        self._load_progress_frame.pack_forget()
+        self._refresh_btn.state(["!disabled"])
 
     def _format_capture_dt(self, path: Path) -> str:
         dt = self._capture_dt_cache.get(path)
@@ -492,9 +552,10 @@ class App:
             image_label.bind("<Double-Button-1>", lambda e, p=path: ImageViewerWindow(self.root, p))
             zoom_btn = self._make_zoom_button(image_container, path)
             zoom_btn.place(relx=1.0, rely=0.0, anchor="ne")
-            # Aperçu agrandi au survol, sans clic (utile pour vérifier vite
-            # le contenu en parcourant une longue liste).
-            HoverPreview(image_label, path)
+            # (L'aperçu agrandi au survol n'est plus proposé ici : avec
+            # beaucoup de photos, le lier sur chaque ligne alourdissait la
+            # liste. Il reste disponible dans la fenêtre de session, là où
+            # on ajoute les tags avant de valider.)
             draggable_widgets.extend([image_container, image_label])
         else:
             image_label = ttk.Label(row, text="(illisible)", width=10, anchor="center")
@@ -648,7 +709,6 @@ class App:
         self._create_session_btn.configure(
             text=f"Créer une session avec la sélection ({count})" if count else "Créer une session avec la sélection"
         )
-        self._update_burst_suggestions()
 
     # -- création de session ----------------------------------------------
     def _create_session_from_selection(self) -> None:
@@ -669,8 +729,16 @@ class App:
             self.root, session, self.config, on_resolved=self._on_session_resolved
         )
 
-    def _on_session_resolved(self, action: str, session: Session) -> None:
+    def _on_session_resolved(self, action: str, session: Session, removed_photos: Optional[list] = None) -> None:
         self._current_dialog = None
+        # Une photo retirée en cours de route (bouton ✕ dans la fenêtre de
+        # session, jugée non pertinente) n'a été ni déplacée ni supprimée :
+        # elle reste dans la liste principale, simplement décochée.
+        for photo in removed_photos or []:
+            var = self._selected_vars.get(photo.path)
+            if var is not None:
+                var.set(0)
+
         if action in ("validated", "unidentified"):
             for photo in session.photos:
                 self._remove_thumbnail(photo.path)

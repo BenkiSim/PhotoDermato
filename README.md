@@ -68,37 +68,44 @@ photodermato --config config.json
 # ou : python -m photodermato.main --config config.json
 ```
 
-Une fenêtre s'ouvre et reste affichée en permanence : elle liste, sous
-forme de vignettes cochables, toutes les photos actuellement présentes dans
-le dossier entrant (mise à jour automatique toutes les
-`poll_interval_seconds` secondes). Deux boutons permettent d'ouvrir
-directement le dossier entrant et le dossier partagé dans l'explorateur de
-fichiers du système.
+Une fenêtre s'ouvre et reste affichée en permanence, mais **ne scanne pas
+le dossier entrant toute seule** : elle s'ouvre vide, et c'est le bouton
+« 🔄 Actualiser » qui déclenche la vérification du dossier et le
+chargement des vignettes (avec une barre de progression), à la demande.
+Deux boutons permettent d'ouvrir directement le dossier entrant et le
+dossier partagé dans l'explorateur de fichiers du système.
 
 ### Interface
 
 - **Liste des photos** : présentation plate (sans effet de carte/relief),
-  regroupée automatiquement par jour, avec un aperçu agrandi au survol
-  (sans clic) pour vérifier le contenu d'une photo en parcourant la liste.
+  regroupée automatiquement par jour.
+- **Bouton Actualiser** : scanne le dossier entrant et charge les nouvelles
+  vignettes par petits lots (barre de progression), sans bloquer la
+  fenêtre. Un fichier tout juste synchronisé peut avoir besoin d'être revu
+  une seconde fois pour être jugé stable (transfert terminé) : une seule
+  relance automatique et bornée s'en charge, jamais de scan continu en
+  arrière-plan.
 - **Recherche et tri** : une barre de recherche filtre par nom de fichier ;
   un menu déroulant trie par date de prise de vue (regroupement automatique
   par jour), nom de fichier ou ordre d'arrivée.
-- **Bouton Actualiser** pour revérifier le dossier entrant immédiatement,
-  sans attendre le prochain cycle automatique.
 - **Sélection rapide** : boutons « Tout sélectionner », « Aucune »,
-  « Inverser », le glisser-déposer, et une **détection automatique des
-  rafales** (photos prises à moins de 5 minutes d'intervalle) : une
-  suggestion apparaît au-dessus de la liste, un clic coche toutes les
-  photos de la rafale.
+  « Inverser », le glisser-déposer, et **« Trouver une rafale »** : au
+  clic (jamais en continu), cherche et coche un groupe de photos prises à
+  moins de 5 minutes d'intervalle pas encore entièrement sélectionné ;
+  cliquer à nouveau en trouve un autre.
 - **Défilement au trackpad/molette** dans la liste et dans le bandeau de
   photos de la fenêtre de session.
 - **Fenêtre de session** : indicateur d'avancement (photos → patient/date →
-  tags → confirmation), validation de l'IPP et de la date en temps réel,
-  aperçu du nom de dossier final avant validation, navigation des photos par
-  flèches, pastille de couleur par catégorie de tag (déduite des sections du
-  fichier `tags.txt`), et le bouton « Valider et déplacer » est présélectionné
-  à l'ouverture : une fois l'IPP saisi/détecté, la touche Entrée suffit pour
-  valider et passer à la session suivante.
+  tags → confirmation), un aperçu agrandi au survol (sans clic) de chaque
+  vignette pour vérifier son contenu, un bouton « ✕ » pour retirer une
+  photo non pertinente de la session (elle redevient disponible, décochée,
+  dans la fenêtre principale — rien n'est déplacé ni supprimé), validation
+  de l'IPP et de la date en temps réel, aperçu du nom de dossier final
+  avant validation, navigation des photos par flèches, pastille de couleur
+  par catégorie de tag (déduite des sections du fichier `tags.txt`), et le
+  bouton « Valider et déplacer » est présélectionné à l'ouverture : une
+  fois l'IPP saisi/détecté, la touche Entrée suffit pour valider et passer
+  à la session suivante.
 - Une notification discrète confirme la création de la session, sans
   bloquer l'interface.
 
