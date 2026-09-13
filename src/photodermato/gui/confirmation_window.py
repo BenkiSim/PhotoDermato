@@ -224,6 +224,7 @@ class ConfirmationWindow(tk.Toplevel):
         for photo in photos:
             cell = ttk.Frame(self._carousel_inner, padding=5, width=CAROUSEL_CELL_WIDTH)
             cell.pack(side="left")
+            scrollable_widgets: list[tk.Widget] = [cell]
             thumb = self._load_thumbnail(photo.path)
             if thumb is not None:
                 image_container = tk.Frame(cell)
@@ -255,10 +256,18 @@ class ConfirmationWindow(tk.Toplevel):
                 remove_btn.place(relx=0.0, rely=0.0, anchor="nw", x=3, y=3)
                 remove_btn.bind("<Button-1>", lambda e, p=photo: self._remove_photo_from_session(p))
                 Tooltip(remove_btn, "Retirer cette photo de la session")
+                scrollable_widgets.extend([image_container, thumb_label, zoom_btn, remove_btn])
             else:
                 ttk.Label(cell, text="(illisible)", width=20, anchor="center").pack(ipady=60)
             caption = photo.capture_dt.strftime("%H:%M:%S") if photo.capture_dt else photo.path.name
-            ttk.Label(cell, text=caption, style="Mono.TLabel").pack()
+            caption_label = ttk.Label(cell, text=caption, style="Mono.TLabel")
+            caption_label.pack()
+            scrollable_widgets.append(caption_label)
+            # Comme dans la fenêtre principale, <MouseWheel> n'est reçu que
+            # par le widget précis sous le pointeur : sans ceci, le
+            # défilement du bandeau ne marchait presque jamais, les
+            # vignettes couvrant la quasi-totalité de sa surface.
+            self._bind_carousel_scroll(*scrollable_widgets)
 
         self._carousel_page_count = max(1, len(photos))
         palette = theme.current_palette()
@@ -298,6 +307,12 @@ class ConfirmationWindow(tk.Toplevel):
 
     def _scroll_carousel(self, direction: int) -> None:
         self._carousel_canvas.xview_scroll(direction, "units")
+
+    def _bind_carousel_scroll(self, *widgets: tk.Widget) -> None:
+        for widget in widgets:
+            widget.bind("<MouseWheel>", lambda e: self._scroll_carousel(-1 if e.delta > 0 else 1), add="+")
+            widget.bind("<Button-4>", lambda _e: self._scroll_carousel(-1), add="+")
+            widget.bind("<Button-5>", lambda _e: self._scroll_carousel(1), add="+")
 
     # -- champs patient -------------------------------------------------
     def _build_fields_section(self, parent: tk.Misc) -> None:

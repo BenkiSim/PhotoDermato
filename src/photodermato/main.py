@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import multiprocessing
+import sys
 import tkinter as tk
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -78,6 +80,14 @@ class App:
         self._retry_count = 0
 
         self.root = tk.Tk()
+        # Filet de sécurité : par défaut, une erreur survenant pendant un
+        # rafraîchissement de l'interface (n'importe quelle fenêtre, y
+        # compris la fenêtre de session) n'est écrite que sur la console —
+        # invisible si le terminal n'est pas surveillé — et jamais dans le
+        # fichier de log. En la faisant aussi passer par `logger`, elle
+        # reste retrouvable après coup, et l'application continue de
+        # tourner au lieu de laisser l'incident totalement silencieux.
+        self.root.report_callback_exception = self._on_tk_callback_exception
         theme.init_fonts(self.root)
         theme.apply_theme(self.root)
         self.root.title("PhotoDermato — dossier entrant")
@@ -93,7 +103,31 @@ class App:
 
     def run(self) -> None:
         logger.info("PhotoDermato démarré (tri manuel).")
-        self.root.mainloop()
+        try:
+            self.root.mainloop()
+        except KeyboardInterrupt:
+            # Interruption depuis le terminal (Ctrl+C) : fermeture propre
+            # plutôt qu'une trace d'erreur brute et un code de sortie non
+            # nul, alors qu'il ne s'agit pas d'un vrai plantage.
+            logger.info("Interruption reçue, fermeture de PhotoDermato.")
+
+    def _on_tk_callback_exception(self, exc, val, tb) -> None:
+        """Remplace le comportement par défaut de Tkinter (qui se contente
+        d'écrire la trace sur la console) pour toute erreur survenant
+        pendant le traitement d'un événement de l'interface — quelle que
+        soit la fenêtre concernée, y compris une fenêtre de session : la
+        trace complète est aussi journalisée dans le fichier de log (utile
+        pour diagnostiquer un incident après coup), et l'application
+        continue de fonctionner au lieu de s'arrêter brutalement."""
+        logger.error("Erreur interne pendant un rafraîchissement de l'interface.", exc_info=(exc, val, tb))
+        try:
+            ToastNotification(
+                self.root,
+                "Une erreur interne est survenue et a été journalisée ; l'application continue.",
+                kind="warn",
+            )
+        except Exception:
+            pass
 
     # -- construction -------------------------------------------------
     def _build_widgets(self) -> None:
@@ -540,7 +574,9 @@ class App:
     def _build_list_row(self, path: Path, var: tk.IntVar) -> ttk.Frame:
         row = ttk.Frame(self._grid_frame, padding=6, style="Row.TFrame")
         draggable_widgets: list[tk.Widget] = [row]
-        ttk.Checkbutton(row, variable=var).pack(side="left")
+        checkbox = ttk.Checkbutton(row, variable=var)
+        checkbox.pack(side="left")
+        scrollable_widgets: list[tk.Widget] = [row, checkbox]
 
         thumb = self._load_thumbnail(path, THUMBNAIL_SIZE)
         if thumb is not None:
@@ -557,14 +593,17 @@ class App:
             # liste. Il reste disponible dans la fenêtre de session, là où
             # on ajoute les tags avant de valider.)
             draggable_widgets.extend([image_container, image_label])
+            scrollable_widgets.extend([image_container, image_label, zoom_btn])
         else:
             image_label = ttk.Label(row, text="(illisible)", width=10, anchor="center")
             image_label.pack(side="left", padx=6)
             draggable_widgets.append(image_label)
+            scrollable_widgets.append(image_label)
 
         name_label = ttk.Label(row, text=path.name, width=32, anchor="w", style="Mono.TLabel")
         name_label.pack(side="left", padx=6)
         draggable_widgets.append(name_label)
+        scrollable_widgets.append(name_label)
 
         date_label = tk.Label(
             row, text=self._format_capture_dt(path), font=theme.FONT_SMALL,
@@ -572,6 +611,7 @@ class App:
         )
         date_label.pack(side="left", padx=6)
         draggable_widgets.append(date_label)
+        scrollable_widgets.append(date_label)
         self._bind_hover_highlight(date_label, row, image_label, name_label)
 
         # Le glisser-déposer doit fonctionner depuis n'importe quel point de
@@ -582,7 +622,20 @@ class App:
             widget.bind("<ButtonPress-1>", self._on_drag_start)
             widget.bind("<B1-Motion>", self._on_drag_motion)
             widget.bind("<ButtonRelease-1>", self._on_drag_end)
+        # Idem pour le défilement à la molette/au trackpad : un
+        # <MouseWheel> n'est reçu que par le widget précis sous le
+        # pointeur, jamais par ses parents. Sans cela, le défilement ne
+        # marchait que dans les rares interstices vides entre les lignes —
+        # ce qui, avec des lignes qui remplissent toute la largeur, donnait
+        # l'impression que le trackpad ne faisait presque jamais rien.
+        self._bind_scroll(*scrollable_widgets)
         return row
+
+    def _bind_scroll(self, *widgets: tk.Widget) -> None:
+        for widget in widgets:
+            widget.bind("<MouseWheel>", self._on_mousewheel, add="+")
+            widget.bind("<Button-4>", lambda _e: self._canvas.yview_scroll(-1, "units"), add="+")
+            widget.bind("<Button-5>", lambda _e: self._canvas.yview_scroll(1, "units"), add="+")
 
     def _remove_thumbnail(self, path: Path) -> None:
         cell = self._cells.pop(path, None)
@@ -630,10 +683,13 @@ class App:
         palette = theme.current_palette()
         label = _format_day_label(day_key) if day_key is not None else "Date inconnue"
         row = ttk.Frame(self._grid_frame)
-        ttk.Label(row, text=label, style="DayHeader.TLabel").pack(side="left")
-        ttk.Label(row, text=f"  ·  {count} photo(s)", style="DayCount.TLabel").pack(side="left")
+        day_label = ttk.Label(row, text=label, style="DayHeader.TLabel")
+        day_label.pack(side="left")
+        count_label = ttk.Label(row, text=f"  ·  {count} photo(s)", style="DayCount.TLabel")
+        count_label.pack(side="left")
         sep = tk.Frame(row, height=1, background=palette.line)
         sep.pack(side="left", fill="x", expand=True, padx=(10, 0))
+        self._bind_scroll(row, day_label, count_label, sep)
         return row
 
     def _relayout(self) -> None:
@@ -758,9 +814,28 @@ def main() -> None:
     parser.add_argument("--config", default="config.json", help="Chemin vers config.json")
     args = parser.parse_args()
 
-    app = App(args.config)
-    app.run()
+    try:
+        app = App(args.config)
+        app.run()
+    except Exception:
+        # Filet de sécurité final : une erreur qui, contrairement à celles
+        # survenant pendant un événement de l'interface (voir
+        # `_on_tk_callback_exception`), se produit en dehors de toute
+        # fenêtre (ex. démarrage, lecture de la configuration) n'était
+        # jusqu'ici visible que dans la console, potentiellement perdue si
+        # le terminal n'était pas surveillé. On la journalise ici aussi
+        # avant de laisser l'application se fermer, pour qu'un incident
+        # reste diagnosticable après coup à partir du fichier de log.
+        logging.getLogger(__name__).exception("Erreur fatale, PhotoDermato va se fermer.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
+    # Nécessaire sur macOS/Windows dès qu'un module utilise
+    # `multiprocessing` (la lecture du code-barre, isolée dans un
+    # processus séparé par précaution) : sans cet appel, un exécutable
+    # packagé pourrait, dans certaines configurations, retenter de
+    # relancer toute l'application dans le processus enfant. Inoffensif
+    # dans tous les autres cas (ex. lancement normal en développement).
+    multiprocessing.freeze_support()
     main()

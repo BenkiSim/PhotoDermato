@@ -94,7 +94,9 @@ dossier partagé dans l'explorateur de fichiers du système.
   moins de 5 minutes d'intervalle pas encore entièrement sélectionné ;
   cliquer à nouveau en trouve un autre.
 - **Défilement au trackpad/molette** dans la liste et dans le bandeau de
-  photos de la fenêtre de session.
+  photos de la fenêtre de session : fonctionne où que le pointeur se
+  trouve sur une ligne ou une vignette (image, nom, date, boutons...), pas
+  seulement dans les espaces vides entre elles.
 - **Fenêtre de session** : indicateur d'avancement (photos → patient/date →
   tags → confirmation), un aperçu agrandi au survol (sans clic) de chaque
   vignette pour vérifier son contenu, un bouton « ✕ » pour retirer une
@@ -181,6 +183,13 @@ le même travail sans ce risque.
   proprement, les photos restent dans le dossier entrant (ni supprimées, ni
   dupliquées) ; vous pouvez réessayer via le bouton "Valider" une fois le
   dossier de nouveau accessible.
+- Erreur inattendue pendant l'utilisation (n'importe quelle fenêtre) :
+  journalisée intégralement dans `log_file` (voir `config.json`), une
+  notification discrète en informe l'utilisateur, et **l'application
+  continue de fonctionner** au lieu de s'arrêter. En cas de plantage
+  malgré tout (fermeture complète de l'application), la trace complète de
+  l'erreur est également écrite dans ce même fichier de log juste avant la
+  fermeture : à joindre en cas de signalement d'un problème.
 
 ## À vérifier avant mise en production
 
