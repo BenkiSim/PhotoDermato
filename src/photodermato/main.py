@@ -26,6 +26,7 @@ THUMBNAIL_SIZE = (56, 56)
 DRAG_THRESHOLD_PX = 3
 SEARCH_DEBOUNCE_MS = 150
 BURST_GAP_MINUTES = 5
+THUMBNAIL_BATCH_SIZE = 25
 _MONTHS_FR = [
     "janvier", "février", "mars", "avril", "mai", "juin",
     "juillet", "août", "septembre", "octobre", "novembre", "décembre",
@@ -69,6 +70,9 @@ class App:
         self._sort_key = "date"
         self._last_refresh: Optional[datetime] = None
         self._search_after_id: Optional[str] = None
+        self._refresh_after_id: Optional[str] = None
+        self._pending_new_paths: list[Path] = []
+        self._thumbnail_batch_after_id: Optional[str] = None
 
         self.root = tk.Tk()
         theme.init_fonts(self.root)
@@ -94,6 +98,10 @@ class App:
         open_shared_btn = ttk.Button(toolbar, text="🗂 Dossier partagé", command=self._open_shared_folder)
         open_shared_btn.pack(side="left", padx=(8, 0))
         Tooltip(open_shared_btn, "Ouvrir le dossier de destination des sessions validées")
+
+        refresh_btn = ttk.Button(toolbar, text="🔄 Actualiser", command=self._manual_refresh)
+        refresh_btn.pack(side="left", padx=(8, 0))
+        Tooltip(refresh_btn, "Revérifier le dossier entrant tout de suite, sans attendre le prochain cycle")
 
         self._search_var = tk.StringVar()
         self._search_var.trace_add("write", lambda *_a: self._schedule_relayout())
@@ -132,26 +140,20 @@ class App:
         ttk.Button(quick, text="Inverser", style="Link.TButton", command=self._invert_selection_visible).pack(
             side="left"
         )
-        ttk.Label(quick, text=" · ", style="Muted.TLabel").pack(side="left")
-        burst_btn = ttk.Button(
-            quick,
-            text=f"Rafale (±{BURST_GAP_MINUTES} min)",
-            style="Link.TButton",
-            command=self._select_burst_around_selection,
-        )
-        burst_btn.pack(side="left")
-        Tooltip(
-            burst_btn,
-            "À partir des photos déjà cochées, sélectionne aussi celles prises\n"
-            f"à moins de {BURST_GAP_MINUTES} minutes d'intervalle (même rafale).",
-        )
         ttk.Label(
             selection_bar, text="Astuce : cliquez-glissez pour sélectionner plusieurs photos à la fois",
             style="Muted.TLabel",
         ).pack(side="right")
 
+        # Barre de suggestions de rafales : masquée tant qu'aucune rafale
+        # (photos rapprochées dans le temps, pas encore toutes cochées)
+        # n'est détectée. Recalculée à chaque changement de sélection ou de
+        # mise en page (voir _update_burst_suggestions).
+        self._burst_bar = ttk.Frame(self.root, padding=(10, 4), style="SelectionBar.TFrame")
+
         content = ttk.Frame(self.root)
         content.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self._content_frame = content
 
         self._canvas = tk.Canvas(content, highlightthickness=0, background=theme.current_palette().paper)
         scrollbar = ttk.Scrollbar(content, orient="vertical", command=self._canvas.yview)
@@ -251,22 +253,13 @@ class App:
             var = self._selected_vars[path]
             var.set(0 if var.get() else 1)
 
-    def _select_burst_around_selection(self) -> None:
-        """Étend la sélection actuelle aux photos prises à moins de
-        BURST_GAP_MINUTES d'intervalle d'une photo déjà cochée (même
-        rafale), pour présélectionner rapidement un lot avant ajustement
-        manuel."""
-        selected = {p for p, var in self._selected_vars.items() if var.get()}
-        if not selected:
-            messagebox.showinfo(
-                "Aucune photo sélectionnée",
-                "Cochez au moins une photo de la rafale à présélectionner, puis réessayez.",
-                parent=self.root,
-            )
-            return
-
+    def _compute_time_clusters(self) -> list[list[Path]]:
+        """Regroupe les photos actuellement affichées (recherche/filtre
+        appliqué) dont la date de prise de vue est connue, par rafales :
+        chaque groupe rassemble des photos prises à moins de
+        BURST_GAP_MINUTES d'intervalle les unes des autres."""
         dated = sorted(
-            (p for p in self._ordered_paths if self._capture_dt_cache.get(p) is not None),
+            (p for p in self._filtered_paths() if self._capture_dt_cache.get(p) is not None),
             key=lambda p: self._capture_dt_cache[p],
         )
         gap = timedelta(minutes=BURST_GAP_MINUTES)
@@ -282,11 +275,43 @@ class App:
             prev_dt = dt
         if current:
             clusters.append(current)
+        return clusters
 
-        for cluster in clusters:
-            if any(p in selected for p in cluster):
-                for p in cluster:
-                    self._selected_vars[p].set(1)
+    def _update_burst_suggestions(self) -> None:
+        """Propose automatiquement de présélectionner les rafales détectées
+        (photos rapprochées dans le temps) qui ne sont pas encore
+        entièrement cochées. Un clic sur une suggestion coche toutes les
+        photos de cette rafale, prêtes pour "Créer une session"."""
+        for widget in self._burst_bar.winfo_children():
+            widget.destroy()
+
+        suggestions = [
+            cluster
+            for cluster in self._compute_time_clusters()
+            if len(cluster) >= 2 and any(not self._selected_vars[p].get() for p in cluster)
+        ]
+
+        if not suggestions:
+            self._burst_bar.pack_forget()
+            return
+
+        ttk.Label(self._burst_bar, text="📎 Rafales détectées : ", style="Muted.TLabel").pack(side="left")
+        for cluster in suggestions[:6]:  # au-delà, la barre deviendrait illisible
+            dt = self._capture_dt_cache[cluster[0]]
+            day = _format_day_label(dt.date())
+            label = f"{day} {dt:%H:%M} · {len(cluster)} photos"
+            btn = ttk.Button(
+                self._burst_bar, text=label, style="Link.TButton",
+                command=lambda c=cluster: self._select_cluster(c),
+            )
+            btn.pack(side="left", padx=(0, 10))
+            Tooltip(btn, "Cliquer pour cocher les photos de cette rafale")
+
+        self._burst_bar.pack(fill="x", before=self._content_frame)
+
+    def _select_cluster(self, cluster: list[Path]) -> None:
+        for path in cluster:
+            self._selected_vars[path].set(1)
 
     # -- sélection par glisser-déposer -------------------------------------
     # La sélection est mise à jour en direct pendant le glissement (et non
@@ -340,28 +365,62 @@ class App:
             self._selected_vars[path].set(1 if intersects else 0)
 
     # -- rafraîchissement du dossier entrant -----------------------------
+    def _manual_refresh(self) -> None:
+        """Revérifie le dossier entrant immédiatement (bouton "Actualiser"),
+        sans attendre le prochain cycle automatique."""
+        if self._refresh_after_id is not None:
+            self.root.after_cancel(self._refresh_after_id)
+            self._refresh_after_id = None
+        self._refresh_incoming()
+
     def _refresh_incoming(self) -> None:
         try:
-            candidates = set(self.scanner.list_candidates())
             new_paths = self.scanner.poll_new_stable_files()
+            candidates = self.scanner.last_candidates
         except Exception:
             logger.exception("Erreur pendant le rafraîchissement du dossier entrant.")
             candidates, new_paths = set(), []
+
+        # Reprogrammé tout de suite : le traitement des nouvelles photos
+        # ci-dessous peut être étalé sur plusieurs cycles d'événements (voir
+        # _process_thumbnail_batch) sans retarder la prochaine vérification
+        # du dossier entrant.
+        self._refresh_after_id = self.root.after(
+            max(1, self.config.poll_interval_seconds) * 1000, self._refresh_incoming
+        )
 
         vanished = [p for p in self._ordered_paths if p not in candidates]
         for path in vanished:
             self._remove_thumbnail(path)
 
-        for path in new_paths:
-            self._add_thumbnail(path)
-
         self._last_refresh = datetime.now()
-        if vanished or new_paths:
+
+        if new_paths:
+            self._pending_new_paths.extend(new_paths)
+            if self._thumbnail_batch_after_id is None:
+                self._process_thumbnail_batch()
+        elif vanished:
             self._relayout()
         else:
             self._update_selection_count()  # rafraîchit au moins l'horodatage
 
-        self.root.after(max(1, self.config.poll_interval_seconds) * 1000, self._refresh_incoming)
+    def _process_thumbnail_batch(self) -> None:
+        """Ajoute les nouvelles vignettes par petits lots plutôt que toutes
+        d'un coup : avec un gros import (des centaines de photos), décoder
+        chaque vignette bloque un peu le fil d'exécution Tkinter — étaler le
+        travail sur plusieurs passages de la boucle d'événements garde la
+        fenêtre réactive (déplaçable, réactualisable) pendant le chargement,
+        au lieu d'un long gel perçu comme un plantage."""
+        batch = self._pending_new_paths[:THUMBNAIL_BATCH_SIZE]
+        del self._pending_new_paths[:THUMBNAIL_BATCH_SIZE]
+        for path in batch:
+            self._add_thumbnail(path)
+
+        if self._pending_new_paths:
+            self._thumbnail_batch_after_id = self.root.after(1, self._process_thumbnail_batch)
+        else:
+            self._thumbnail_batch_after_id = None
+            self._relayout()
 
     def _format_capture_dt(self, path: Path) -> str:
         dt = self._capture_dt_cache.get(path)
@@ -589,6 +648,7 @@ class App:
         self._create_session_btn.configure(
             text=f"Créer une session avec la sélection ({count})" if count else "Créer une session avec la sélection"
         )
+        self._update_burst_suggestions()
 
     # -- création de session ----------------------------------------------
     def _create_session_from_selection(self) -> None:

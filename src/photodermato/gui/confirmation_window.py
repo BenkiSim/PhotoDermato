@@ -106,11 +106,20 @@ class ConfirmationWindow(tk.Toplevel):
         self.geometry("900x780")
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.bind("<Escape>", lambda _e: self._on_cancel())
+        # Entrée valide et déplace directement, d'où qu'on soit dans la
+        # fenêtre (IPP, date...) — sauf dans la barre de recherche de tags,
+        # où Entrée doit d'abord juste ajouter le tag tapé : son propre
+        # gestionnaire renvoie "break" pour empêcher cette liaison globale
+        # de s'exécuter aussi dans ce cas précis.
+        self.bind("<Return>", lambda _e: self._on_validate())
 
         self._build_widgets()
         self._refresh_dynamic()
         self.lift()
         self.focus_force()
+        # Le bouton principal est présélectionné : Entrée valide
+        # immédiatement, sans clic, pour enchaîner les sessions au clavier.
+        self._validate_btn.focus_set()
 
     # ------------------------------------------------------------------
     def _build_widgets(self) -> None:

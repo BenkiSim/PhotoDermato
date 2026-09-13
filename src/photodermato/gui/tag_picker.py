@@ -100,21 +100,28 @@ class TagPicker(ttk.Frame):
             return
         self._refresh_listbox(self._search_var.get())
 
-    def _on_enter(self, _event: tk.Event) -> None:
-        self.commit_pending_input()
+    def _on_enter(self, _event: tk.Event) -> Optional[str]:
+        # Si un texte était en cours de saisie, Entrée l'ajoute comme tag et
+        # s'arrête là ("break" empêche la liaison <Return> globale de la
+        # fenêtre de valider toute la session en même temps). Si la barre
+        # était vide, il n'y a rien à faire ici : on laisse Entrée continuer
+        # son chemin pour que la validation globale s'exécute normalement.
+        return "break" if self.commit_pending_input() else None
 
-    def commit_pending_input(self) -> None:
+    def commit_pending_input(self) -> bool:
         """Ajoute comme tag le texte encore présent dans la barre de
         recherche, s'il y en a, sans attendre que l'utilisateur appuie sur
         Entrée. Appelé avant de valider une session : un tag tapé mais non
         confirmé ne doit pas être silencieusement perdu (et donc jamais
-        proposé à l'enregistrement dans tags.txt)."""
+        proposé à l'enregistrement dans tags.txt). Renvoie True si un tag a
+        effectivement été ajouté."""
         text = self._search_var.get().strip()
         if not text:
-            return
+            return False
         matches = self._matching_tags(text)
         exact = next((t for t in matches if t.lower() == text.lower()), None)
         self._add_tag(exact or text)
+        return True
 
     def _focus_listbox(self, _event: tk.Event) -> str:
         if self._listbox.size() > 0:
@@ -124,11 +131,13 @@ class TagPicker(ttk.Frame):
             self._listbox.activate(0)
         return "break"
 
-    def _on_listbox_activate(self, _event: tk.Event) -> None:
+    def _on_listbox_activate(self, _event: tk.Event) -> str:
         selection = self._listbox.curselection()
-        if not selection:
-            return
-        self._add_tag(self._listbox.get(selection[0]))
+        if selection:
+            self._add_tag(self._listbox.get(selection[0]))
+        # Toujours "break" (même sans sélection) : Entrée dans cette liste
+        # ne doit jamais valider toute la session par la liaison globale.
+        return "break"
 
     # -- gestion des tags choisis ------------------------------------------
     def _add_tag(self, tag: str) -> None:

@@ -40,6 +40,10 @@ class IncomingScanner:
         self.stability_checks = stability_checks
         self._known_files: set[Path] = set()
         self._pending: dict[Path, tuple[int, int]] = {}
+        # Rempli à chaque poll_new_stable_files() : évite à l'appelant (la
+        # fenêtre principale) de relister le dossier une seconde fois rien
+        # que pour détecter les fichiers disparus.
+        self.last_candidates: set[Path] = set()
 
     def list_candidates(self) -> list[Path]:
         """Tous les fichiers image actuellement présents dans le dossier
@@ -61,7 +65,13 @@ class IncomingScanner:
         """Renvoie les fichiers nouvellement stables depuis le dernier
         appel, triés par date réelle de prise de vue."""
         candidates = self.list_candidates()
-        self._known_files = {p for p in self._known_files if p.exists()}
+        candidates_set = set(candidates)
+        self.last_candidates = candidates_set
+        # Un fichier connu a disparu s'il ne fait plus partie du listage
+        # qu'on vient de faire : évite un appel .exists() (donc un accès
+        # disque) par fichier déjà connu à chaque cycle, coûteux dès que le
+        # dossier entrant accumule beaucoup de photos.
+        self._known_files &= candidates_set
 
         newly_stable: list[Path] = []
         for path in candidates:

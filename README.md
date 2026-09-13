@@ -77,20 +77,28 @@ fichiers du système.
 
 ### Interface
 
+- **Liste des photos** : présentation plate (sans effet de carte/relief),
+  regroupée automatiquement par jour, avec un aperçu agrandi au survol
+  (sans clic) pour vérifier le contenu d'une photo en parcourant la liste.
 - **Recherche et tri** : une barre de recherche filtre par nom de fichier ;
   un menu déroulant trie par date de prise de vue (regroupement automatique
   par jour), nom de fichier ou ordre d'arrivée.
+- **Bouton Actualiser** pour revérifier le dossier entrant immédiatement,
+  sans attendre le prochain cycle automatique.
 - **Sélection rapide** : boutons « Tout sélectionner », « Aucune »,
-  « Inverser », en plus des cases à cocher et du glisser-déposer.
-- **Vue liste ou grille**, avec un curseur de taille des vignettes en mode
-  grille.
-- **Thème clair/sombre** (bouton ☀︎/☾) et **taille du texte réglable**
-  (A-/A/A+) dans la barre d'outils.
+  « Inverser », le glisser-déposer, et une **détection automatique des
+  rafales** (photos prises à moins de 5 minutes d'intervalle) : une
+  suggestion apparaît au-dessus de la liste, un clic coche toutes les
+  photos de la rafale.
+- **Défilement au trackpad/molette** dans la liste et dans le bandeau de
+  photos de la fenêtre de session.
 - **Fenêtre de session** : indicateur d'avancement (photos → patient/date →
   tags → confirmation), validation de l'IPP et de la date en temps réel,
   aperçu du nom de dossier final avant validation, navigation des photos par
-  flèches, et pastille de couleur par catégorie de tag (déduite des sections
-  du fichier `tags.txt`).
+  flèches, pastille de couleur par catégorie de tag (déduite des sections du
+  fichier `tags.txt`), et le bouton « Valider et déplacer » est présélectionné
+  à l'ouverture : une fois l'IPP saisi/détecté, la touche Entrée suffit pour
+  valider et passer à la session suivante.
 - Une notification discrète confirme la création de la session, sans
   bloquer l'interface.
 
