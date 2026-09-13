@@ -5,7 +5,8 @@
 #
 # Liste de dermatoses, maladies et atteintes cutanéo-muqueuses, classée
 # par ordre alphabétique (les # ci-dessous sont des repères de lettre,
-# pas des catégories cliniques) : à ajuster librement selon votre
+# pas des catégories cliniques), suivie d'une catégorie "Localisations"
+# pour préciser le siège de la lésion : à ajuster librement selon votre
 # pratique (ajout/suppression/renommage).
 
 # A
@@ -414,6 +415,7 @@ Breisky kraurosis de
 Brides amniotiques maladie des
 Brocq pautrier angiolupoïde de
 Brocq pseudopelade de
+Bromhidrose
 Bromide
 Brooke spiegler syndrome de
 Brûlure
@@ -448,6 +450,8 @@ Candidose buccale
 Candidose cutanée
 Candidose cutanée congénitale
 Candidose cutanée néonatale
+Candidose du siège
+Candidose péri-orificielle
 Candidose vulvovaginale
 Canitie
 Capillarite
@@ -589,6 +593,7 @@ Chromomycose
 Chromonychie
 Chrysocyanose
 Churg et strauss maladie de
+Cicatrice atrophique
 Cicatrice hypertrophique
 Cicatrice stellaire spontanée
 Cinca syndrome
@@ -643,6 +648,7 @@ Crocker dermatitis repens de
 Crohn manifestations cutanées de la maladie de
 Cronkhite canada syndrome de
 Crosti réticulose de
+Croûtes de lait
 Crow fukase syndrome de
 Crst syndrome
 Cryopanniculite
@@ -683,6 +689,7 @@ Dermatite actinique
 Dermatite allergique
 Dermatite allergique d'origine endogène
 Dermatite atopic
+Dermatite atopique
 Dermatite collodionnée
 Dermatite d'irritation
 Dermatite de Blaschko
@@ -691,10 +698,12 @@ Dermatite de la nuque
 Dermatite des chaufferettes
 Dermatite du ciment
 Dermatite herpétiforme
+Dermatite périorale
 Dermatite séboréique
 Dermatite séborrhéique
 Dermatitis repens
 Dermatitis repens de Crocker
+Dermatofibrome
 Dermatofibrosarcome
 Dermatofibrosarcome de Darier Ferrand
 Dermatofibrose lenticulaire disséminée
@@ -702,7 +711,11 @@ Dermatolysie
 Dermatolysis
 Dermatomycose
 Dermatomyosite
+Dermatomyosite juvénile
 Dermatophytie
+Dermatophytie des pieds
+Dermatophytie inguinale
+Dermatophytose
 Dermatose
 Dermatose à IgA linéaire
 Dermatose acantholytique de Grover
@@ -727,16 +740,21 @@ Dermite
 Dermite allergique
 Dermite atopique
 Dermite d'irritation
+Dermite d'irritation du siège
 Dermite d'usure
 Dermite de contact
 Dermite de stase
 Dermite du ciment
+Dermite du siège
+Dermite du siège du nourrisson
 Dermite lichénoïde purpurique et pigmentée de Gougerot et Blum
 Dermite ocre des membres inférieurs
 Dermite palmaire
 Dermite plantaire
 Dermite séboréique
 Dermite séborrhéique
+Dermite séborrhéique du nourrisson
+Dermographisme
 Dermostomatite de Baader
 Desquamation lamelleuse du nouveau né
 Desquamation persistante des lèvres de Brocq
@@ -778,9 +796,16 @@ Dystrophie vasculaire profonde
 # E
 Échauffement
 Eczéma
+Eczéma atopique
 Eczéma craniologique
+Eczéma craquelé
+Eczéma de contact
+Eczéma dyshidrosique
+Eczéma nummulaire
 Eczématide
 Eczématide like purpura de Doukas et Capetanakis
+Effluvium anagène
+Effluvium télogène
 Élaïokoniose
 Élaïokoniose folliculaire
 Élaïokoniose suppurée
@@ -795,12 +820,16 @@ Embolie de cristaux de cholestérol
 Enchondrome sousunguéal
 Engelure
 Entomophtorose
+Éphélides
 Épidermodysplasie de Lutz Lewandowsky
 Épidermodysplasie verruciforme de Lewandowsky Lutz
 Épidermolyse bulleuse
+Épidermolyse bulleuse dystrophique
 Épidermolyse bulleuse dystrophique dominante de Cockayne Touraine
 Épidermolyse bulleuse héréditaire
+Épidermolyse bulleuse jonctionnelle
 Épidermolyse bulleuse jonctionnelle congénitale
+Épidermolyse bulleuse simple
 Épidermolyse bulleuse simple de Weber Cockayne
 Épidermolyse nécrosante
 Épidermolyse nécrosante suraiguë de Lyell
@@ -833,6 +862,7 @@ Entomophtorose
 Épreux chancre
 Erdheim chester maladie d
 Érysipèle
+Érysipèle de la face
 Érysipéloïde
 Érysipéloïde de Baker Rosenbach
 Erythema elevatum diutinum
@@ -843,11 +873,13 @@ Erythema gyratum perstans de Colcott Fox
 Érythème annulaire centrifuge de Darier
 Érythème annulaire de l'enfant
 Érythème automnal
+Érythème fessier
 Érythème induré de Bazin
 Érythème noueux
 Érythème ortié atrophiant de Pellizzari
 Érythème pigmenté fixe
 Érythème polymorphe
+Érythème toxique du nouveau-né
 Érythermalgie
 Érythrocyanose
 Érythrocyanose réticulée congénitale persistante
@@ -864,11 +896,13 @@ Escarre
 État pseudopeladique
 Étoile vasculaire
 Exanthème maculopustuleux
+Exanthème subit
 Excroissance papilliforme
 
 # F
 Fabry maladie de
 Fasciite
+Favus
 Fibrochondrome
 Fibrochondrome branchial
 Fibrofolliculome
@@ -950,13 +984,19 @@ Hémangiomatose disséminée
 Hémangiomatose néonatale diffuse
 Hémangiome
 Hémangiome caverneux
+Hémangiome congénital
+Hémangiome congénital involutif rapide
+Hémangiome congénital non involutif
 Hémangiome du nourrisson
+Hémangiome infantile
 Hémangiome plan
 Hémangiome veineux
 Hémangiopéricytome malin
 Hématomes intracornés
 Hémolymphangiome
 Herpès
+Herpès circiné
+Herpès génital
 Herpès labial
 Herpès narinaire
 Hétérotopie cutanée
@@ -970,6 +1010,9 @@ Hidrocystome apocrine
 Hidrocystome noir
 Hidrosadénite
 Hippocratisme digital
+Histiocytofibrome
+Histiocytose céphalique bénigne
+Histiocytose langerhansienne
 Hodi potsy
 Horton maladie de
 Huriez acrokératose de
@@ -979,6 +1022,7 @@ Hutchinson angiome serpigineux d
 Hyalinisations dermiques
 Hyperacanthose
 Hyperchromie
+Hyperhidrose palmoplantaire
 Hyperhydrose
 Hyperhyperkératose
 Hyperimmunoglobulinémie igE syndrome d
@@ -994,20 +1038,26 @@ Hyperplasie lymphoïde angiofolliculaire
 Hyperplasie pseudocarcinomateuse
 Hyperplasie sébacée
 Hyperplasie sébacée acquise
+Hyperplasie sébacée du nouveau-né
 Hypochromie
 Hypohidrose
 Hyponychie
+Hypopigmentation postinflammatoire
 Hypoplasie dermique en aires
 Hypotrichose
 
 # I
 Ibids syndrome
 Ichtyose
+Ichtyose harlequin
+Ichtyose lamellaire
 Ichtyose linéaire circonflexe de Comel
 Ichtyose vulgaire
+Ictère néonatal
 Impétigo
 Impétigo de Bockhardt
 Incontinenta pigmenti
+Incontinentia pigmenti
 Induration cutanée curable de Marfan Hallez et Debray
 Infection à Bedsonia
 Infection à Chlamydia
@@ -1015,6 +1065,8 @@ Infection fongique
 Infection mycosique cutanéomuqueuse
 Infiltrat cutané
 Intertrigo
+Intertrigo à dermatophytes
+Intertrigo candidosique
 Intoxication mercurielle
 
 # J
@@ -1049,12 +1101,14 @@ Kératodermie verrucoïde de Buschke Fischer
 Kératoélastoïdose marginale des mains
 Kératose
 Kératose actinique
+Kératose folliculaire
 Kératose pilaire
 Kératose pilaire atrophiante
 Kératose séboréique
 Kératose séborrhéique
 Keratosis follicularis
 Keratosis follicularis inversa
+Kérion
 Kerl urbach cholestérose extracellulaire de
 Kitamura acropigmentation réticulée de
 Klippel trénaunay syndrome de
@@ -1064,26 +1118,33 @@ Kraurosis vulvæ
 Kyste
 Kyste branchial
 Kyste dermoïde
+Kyste épidermique
 Kyste épidermoïde proliférant de Wilson Jones
+Kyste pilonidal
+Kyste sébacé
 Kyste thyréoglosse
 Kyste trichilemnal
 
 # L
 Ladrerie
 Lane et pedroso maladie de
+Lanugo
 Lapière dégénérescence granuleuse de
 Larva currens
+Larva migrans
 Larva migrans cutanée
 Launois bensaude lipomatose de
 Lawrence seip syndrome de
 Leishmaniose
 Leishmaniose cutanée
+Lentigo simplex
 Lèpre
 Lèpre nodulaire
 Letterer siwe maladie de
 Leucodermie
 Leucomélanodermie syphilitique
 Leuconychie
+Leuconychie superficielle
 Leucoplasie
 Leucotrichia annularis
 Lewandowsky lutz épidermodysplasie verruciforme de
@@ -1120,6 +1181,8 @@ Lupus discoïde
 Lupus érythémateux
 Lupus érythémateux aigu disséminé
 Lupus érythémateux chronique
+Lupus érythémateux néonatal
+Lupus néonatal
 Lupus pernio
 Lupus systémique
 Lupus tuberculeux
@@ -1127,6 +1190,7 @@ Lutz splendore et almeida maladie de
 Lyell épidermolyse nécrosante suraiguë de
 Lymphadénopathie
 Lymphangiodermatite
+Lymphangiome kystique
 Lymphangiosarcome
 Lymphangite
 Lymphangite carcinomateuse du sein
@@ -1148,12 +1212,22 @@ Maffucci kast syndrome de
 Majocchi purpura annulaire télangiectasique de
 Mal des dattes
 Maladie bucco dentaire
+Maladie de Kawasaki
 Maladie du charbon
 Maladie du collagène
 Maladie périodique
+Malformation artérioveineuse
+Malformation capillaire
 Malformation capillaroveineuse
+Malformation lymphatique
+Malformation lymphatique kystique
+Malformation vasculaire complexe
 Malformation veineuse
 Mali pseudomaladie de Kaposi type
+Mastocytome
+Mastocytose cutanée
+Mastocytose systémique
+Mégalérythème épidémique
 Mélanodermie
 Mélanome
 Mélanome à cellules ballonnisantes
@@ -1162,6 +1236,7 @@ Mélanome malin
 Mélanose
 Mélanose de Becker
 Mélanose de Dubreuilh
+Mélanose pustuleuse néonatale transitoire
 Mélasma
 Melkersson rosenthal syndrome de
 Méningo cutanéo articulaire chronique de l'enfant syndrome
@@ -1171,12 +1246,15 @@ Métastase cutanée
 Mibelli angiokératome de
 Microkyste
 Miescher chéilite granulomateuse de
+Miliaire cristalline
 Miliaire rouge
 Miliaire sudorale
 Milian atrophie blanche de
 Miliaria rubra
 Milium colloïde
+Milium du nouveau-né
 Milk pox
+Molluscum contagiosum
 Molluscum pendulum
 Moniliase
 Moniliase cutanée
@@ -1194,6 +1272,15 @@ Mycose superficielle
 Mycosis fongoïde
 
 # N
+Naevus achromique
+Naevus congénital
+Naevus congénital géant
+Naevus de Ito
+Naevus de Ota
+Naevus de Sutton
+Naevus halo
+Naevus mélanocytaire
+Naevus mélanocytaire commun
 Nanisme progéroïde
 Nécrose
 Nécrose adipocytaire
@@ -1201,6 +1288,8 @@ Nécrose cutanée superficielle
 Néoplasie intraépithéliale
 Néoplasies endocriniennes multiples syndrome des
 Netherton syndrome de
+Neurofibromatose de type 1
+Neurofibromatose de type 2
 Neurolipomatose d'Alsberg
 Neurolipomatose douloureuse
 Neuropathie amyloïde familiale portugaise
@@ -1240,12 +1329,16 @@ Ochronose
 Œil de perdrix
 Ollendorff syndrome de Buschke
 Onchocercose
+Ongle incarné
 Onycho ostéo dysplasie
 Onychoatrophie
 Onycholyse
+Onychomadèse
 Onychomycose
 Onychose
+Onyxis mycosique
 Ophtalmie gonococcique néonatale
+Oreillons
 Osmhidrose
 Ostéoarthropathie hypertrophiante pneumique de Pierre Marie
 Ostéodystrophie
@@ -1269,6 +1362,7 @@ Papillomatose cutanée floride
 Papillomatose géante mucocutanée pseudoépithéliomateuse
 Papillomatose orale floride
 Papillomatosis cutis carcinoïdes
+Papillomavirus cutané
 Papillome vénérien
 Papule
 Papule fibreuse du nez
@@ -1281,6 +1375,8 @@ Parkes weber syndrome de
 Paronychie
 Pasini pierini atrophodermie idiopathique de
 Pautrier angiolupoïde de Brocq
+Pédiculose corporelle
+Pédiculose du cuir chevelu
 Pediculosis
 Pelade
 Pelade congénitale
@@ -1297,6 +1393,7 @@ Penile horn
 Périadénite de Sutton
 Périartérite noueuse
 Périonyxis
+Périonyxis chronique
 Périostite tibiale
 Perlèche
 Pétéchie
@@ -1315,6 +1412,7 @@ Photodermatose
 Photosensibilisation
 Phototoxicité
 Phthiriase
+Phtiriase pubienne
 Phycomycose souscutanée
 Pian
 Pibi s'syndrome
@@ -1330,6 +1428,10 @@ Pili trianguli et canaliculi
 Pilo léiomyome
 Pilomatricome
 Pinta
+Piqûre d'insecte
+Piqûre de méduse
+Piqûre de tique
+Pityriasis alba
 Pityriasis folliculorum
 Pityriasis versicolor
 Plaque cutanée
@@ -1364,7 +1466,10 @@ Pringle bourneville maladie de
 Protoporphyrie érythropoïétique
 Prurigo
 Prurigo de Besnier
+Prurigo des nourrissons
+Prurigo strophulus
 Prurit
+Prurit sine materia
 Pseudoacanthosis nigricans
 Pseudoaïnhum
 Pseudochromhidrose
@@ -1392,6 +1497,7 @@ Pulpite psoriasique
 Pulpite sèche
 Purpura
 Purpura annulaire télangiectasique de Majocchi
+Purpura de Henoch-Schönlein
 Purpura infiltré
 Purpura pétéchial
 Purpura sénile de Bateman
@@ -1426,8 +1532,11 @@ Rhumatisme du désert
 Ronchèse tumeur en turban de
 Rosacée
 Rosacée érythémato télangiectasique
+Roséole infantile
 Rothmund thomson poïkilodermie de
+Rougeole
 Rougets
+Rubéole
 Ruiter pompen wyers thésaurismose lipoïdique héréditaire de
 
 # S
@@ -1438,6 +1547,7 @@ Sarcoïdose
 Sarcoïdose cutanée
 Sarcome
 Scabiose
+Scarlatine
 Scarlatiniforme éruption
 Schaumann maladie de
 Scléroatrophie
@@ -1445,6 +1555,7 @@ Sclérodactylie
 Sclérodermie
 Sclérodermie annulaire
 Sclérodermie en coup de sabre
+Sclérodermie en plaques
 Sclérodermie généralisée
 Sclérodermie localisée
 Sclérodermie œdémateuse de Hardy
@@ -1480,6 +1591,10 @@ Sturge weber krabbe syndrome de
 Sudamina
 Sutton périadénite de
 Swift feer maladie de
+Syndrome de Klippel-Trenaunay
+Syndrome de Parkes-Weber
+Syndrome de Sturge-Weber
+Syndrome pied-main-bouche
 Syphilide
 Syphilide secondaire
 Syphilis
@@ -1493,7 +1608,14 @@ Syringome chondroïde malin
 Tache café au lait
 Tache de vin
 Tache saumonée
+Taches de rousseur
 Tappeiner et pfleger angioendothéliomatose proliférante de
+Teigne
+Teigne inflammatoire
+Teigne suppurée
+Teigne tondante
+Teigne tondante microsporique
+Teigne tondante trichophytique
 Télangiectasie
 Télangiectasie héréditaire hémorragique
 Teuschländer lipocalcinogranulomatose de
@@ -1519,6 +1641,7 @@ Trichoépithéliome papuleux de Jarisch
 Tricholéiomyome
 Trichomycose
 Trichophytie
+Trichoptilose
 Trichorexie invaginée
 Trichorexie noueuse
 Trichothiodystrophie
@@ -1559,15 +1682,19 @@ Ulcus rodens
 Uncombable hair syndrome
 Unna angiome de
 Urticaire
+Urticaire aiguë
+Urticaire chronique
 Urticaire pigmentaire
 
 # V
 Vaccine
 Van lohuizen syndrome de
 Varicelle
+Varicelle zona virus
 Variola minor
 Variole
 Variole blanche
+Vascularite à IgA
 Vasculite
 Vasculite d'hypersensibilité
 Vasculite leucocytoclasique
@@ -1576,9 +1703,11 @@ Vasculite lymphocytaire
 Vasculite nécrosante
 Vasculite systémique
 Végétation vénérienne
+Vergetures
 Verruca acuminate
 Verrue
 Verrue plane
+Verrue plantaire
 Verrue séboréique
 Verrue séborrhéique
 Verrue vulgaire
@@ -1611,7 +1740,9 @@ Wyburn mason syndrome de
 
 # X
 Xanthochromie caroténique
+Xanthogranulome juvénile
 Xanthome
+Xeroderma pigmentosum
 Xérose
 Xérose cutanée
 
@@ -1619,3 +1750,73 @@ Xérose cutanée
 Zeek angéite allergique de
 Zona
 Zoon balanite à plasmocytes de
+
+# Localisations
+Abdomen
+Aine
+Aisselle
+Avant-bras
+Barbe
+Bouche
+Bras
+Cheveux
+Conjonctive
+Cou
+Coude
+Creux axillaire
+Cuir chevelu
+Doigt
+Dos
+Espace interdigital
+Espace interorteil
+Extrémités
+Fesses
+Front
+Gencive
+Généralisé
+Genou
+Grands plis
+Jambe
+Joue
+Langue
+Lèvre
+Main
+Menton
+Muqueuse buccale
+Muqueuse génitale
+Nez
+Nuque
+Ombilic
+Ongle
+Oreille
+Orteil
+Palais
+Palmoplantaire
+Paume
+Paupière
+Paupières
+Pavillon de l'oreille
+Peau glabre
+Pénis
+Périnée
+Pied
+Plante du pied
+Pli du coude
+Pli du genou
+Plis inguinaux
+Région fessière
+Région génitale
+Région lombaire
+Région périanale
+Région périorbitaire
+Rétro-auriculaire
+Scrotum
+Sourcil
+Symétrique
+Thorax
+Tronc
+Unilatéral
+Visage
+Vulve
+Zone du siège
+Zone photo-exposée
