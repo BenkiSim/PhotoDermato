@@ -31,6 +31,18 @@ def test_build_folder_name_keeps_multi_word_tags_readable():
     assert name == "Dermatite atopique_Molluscum contagiosum_02-01-2026_123456"
 
 
+def test_build_folder_name_omits_ipp_component_when_missing():
+    # Session classée en "non identifiée" (pas d'IPP connu) : les tags et
+    # la date doivent malgré tout apparaître dans le nom du dossier.
+    name = mover.build_folder_name(None, ["Eczema"], datetime(2026, 7, 6))
+    assert name == "Eczema_06-07-2026"
+
+
+def test_build_folder_name_with_no_ipp_and_no_tags_keeps_only_date():
+    name = mover.build_folder_name("", [], datetime(2026, 7, 6))
+    assert name == "06-07-2026"
+
+
 def test_move_session_moves_files(tmp_path: Path):
     src_dir = tmp_path / "incoming"
     src_dir.mkdir()

@@ -140,6 +140,13 @@ def apply_theme(root: tk.Tk) -> ttk.Style:
     style.configure("Link.TButton", background=palette.paper, foreground=palette.accent_strong, borderwidth=0, padding=(2, 2))
     style.map("Link.TButton", background=[("active", palette.paper)])
 
+    # Même apparence que Link.TButton (s'intègre dans la même barre
+    # d'actions rapides), mais en rouge : pour une action destructrice
+    # (suppression définitive) qui doit rester visuellement distincte des
+    # actions de tri/sélection ordinaires juste à côté.
+    style.configure("DangerLink.TButton", background=palette.paper, foreground=palette.danger, borderwidth=0, padding=(2, 2))
+    style.map("DangerLink.TButton", background=[("active", palette.paper)])
+
     style.configure("Toolbar.TFrame", background=palette.surface_muted)
     style.configure("SelectionBar.TFrame", background=palette.paper)
 

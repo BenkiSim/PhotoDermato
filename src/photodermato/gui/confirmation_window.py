@@ -580,8 +580,20 @@ class ConfirmationWindow(tk.Toplevel):
         ):
             return
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        dest_dir = self.config.unidentified_folder / timestamp
+        # Un IPP manquant ne doit pas empêcher d'utiliser les tags déjà
+        # choisis pour nommer le dossier (comme pour la validation
+        # normale, un tag tapé mais jamais confirmé par Entrée/clic est
+        # validé ici avant d'être collecté).
+        self._tag_picker.commit_pending_input()
+        tags = self._collect_tags()
+        date = self._parse_date() or self.session.session_date or datetime.now()
+        folder_base = mover.build_folder_name(None, tags, date)
+        # L'horodatage précis (heure:minute:seconde) garantit que deux
+        # sessions non identifiées portant les mêmes tags et la même date
+        # restent dans des dossiers distincts : sans IPP pour les
+        # différencier, les regrouper pourrait mélanger les photos de deux
+        # patients différents.
+        dest_dir = self.config.unidentified_folder / f"{folder_base}_{datetime.now():%H%M%S}"
         photo_paths = [p.path for p in self.session.sorted_photos()]
 
         self._show_progress(len(photo_paths))
@@ -597,6 +609,9 @@ class ConfirmationWindow(tk.Toplevel):
                 parent=self,
             )
             return
+
+        if tags:
+            self._offer_to_save_new_tags(tags)
 
         self.destroy()
         self.on_resolved("unidentified", self.session, self._removed_photos)

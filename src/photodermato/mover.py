@@ -29,17 +29,26 @@ def sanitize_component(value: str) -> str:
     return _MULTIPLE_SPACES.sub(" ", cleaned).strip()
 
 
-def build_folder_name(ipp: str, tags: Iterable[str], date: datetime) -> str:
+def build_folder_name(ipp: Optional[str], tags: Iterable[str], date: datetime) -> str:
     """Nom de dossier au format diagnostic(s)_JJ-MM-AAAA_IPP : les tags
     (diagnostic) en premier pour regrouper visuellement les dossiers par
-    pathologie, la date au format jour-mois-année, l'IPP en dernier."""
+    pathologie, la date au format jour-mois-année, l'IPP en dernier.
+
+    `ipp` peut être None/vide (session classée en non identifiée, sans IPP
+    connu) : la composante finale est alors simplement omise plutôt que de
+    laisser un IPP vide dans le nom — les tags et la date restent malgré
+    tout utilisés, pour que le dossier reste lisible et se retrouve
+    facilement lors d'un tri manuel ultérieur."""
     parts: list[str] = []
     for tag in tags:
         cleaned = sanitize_component(tag)
         if cleaned:
             parts.append(cleaned)
     parts.append(date.strftime("%d-%m-%Y"))
-    parts.append(sanitize_component(ipp))
+    if ipp:
+        cleaned_ipp = sanitize_component(ipp)
+        if cleaned_ipp:
+            parts.append(cleaned_ipp)
     return "_".join(parts)
 
 

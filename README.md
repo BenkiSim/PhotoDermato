@@ -6,7 +6,7 @@ smartphone) ; vous sélectionnez vous-même les photos d'un même patient et
 créez la session manuellement. L'IPP est alors recherché automatiquement
 (code-barre de l'étiquette) dans la sélection, une fenêtre de confirmation
 avec tags s'affiche, puis les photos sont déplacées vers un dossier partagé
-selon la convention `IPP_tag1_tag2_..._AAAAMMJJ`.
+selon la convention `tag1_tag2_..._JJ-MM-AAAA_IPP`.
 
 **100% local** : aucun appel réseau, aucune bibliothèque cloud, aucune
 télémétrie. Toutes les données (photos, IPP, tags, logs) restent sur le
@@ -107,16 +107,29 @@ dossier partagé dans l'explorateur de fichiers du système.
   bornée s'en charge, jamais de scan continu en arrière-plan.
 - **Recherche et tri** : une barre de recherche filtre par nom de fichier ;
   un menu déroulant trie par date de prise de vue (regroupement automatique
-  par jour), nom de fichier ou ordre d'arrivée.
+  par jour), nom de fichier ou ordre d'arrivée — la molette/le trackpad
+  change directement le tri quand le menu est survolé, sans avoir besoin
+  de l'ouvrir.
 - **Sélection rapide** : boutons « Tout sélectionner », « Aucune »,
-  « Inverser », le glisser-déposer, et **« Trouver une rafale »** : au
-  clic (jamais en continu), cherche et coche un groupe de photos prises à
-  moins de 5 minutes d'intervalle pas encore entièrement sélectionné ;
-  cliquer à nouveau en trouve un autre.
+  « Inverser », un clic sur une photo (dé)sélectionne juste celle-ci (un
+  second clic l'annule), le glisser-déposer pour plusieurs à la fois, et
+  **« Trouver une rafale »** : au clic (jamais en continu), cherche et
+  coche le groupe de photos prises à moins de 5 minutes d'intervalle qui
+  apparaît en premier dans la liste telle qu'affichée (pas nécessairement
+  le plus ancien) et pas encore entièrement sélectionné ; cliquer à
+  nouveau en trouve un autre.
+- **Supprimer définitivement** : pour les photos inutiles (doublons,
+  ratées...) qu'il ne sert à rien de garder jusqu'au tri — efface du
+  disque les photos cochées, après confirmation (irréversible). À ne pas
+  confondre avec le bouton « ✕ » de la fenêtre de session, qui lui ne fait
+  que retirer une photo d'une session en cours, sans rien supprimer.
 - **Défilement au trackpad/molette** dans la liste et dans le bandeau de
   photos de la fenêtre de session : fonctionne où que le pointeur se
   trouve sur une ligne ou une vignette (image, nom, date, boutons...), pas
   seulement dans les espaces vides entre elles.
+- Le bouton « Créer une session avec la sélection » est présélectionné dès
+  l'ouverture de l'application : la touche Entrée le déclenche directement,
+  sans clic.
 - **Fenêtre de session** : indicateur d'avancement (photos → patient/date →
   tags → confirmation), un aperçu agrandi au survol (sans clic) de chaque
   vignette pour vérifier son contenu, un bouton « ✕ » pour retirer une
@@ -183,14 +196,18 @@ le même travail sans ce risque.
    - Tags prédéfinis à cocher (ordre de sélection conservé) + champ libre
      pour des tags supplémentaires (séparés par des virgules), ajoutés après
      les tags cochés.
-4. **Valider et déplacer** : crée le dossier `IPP_tag1_..._AAAAMMJJ` dans le
-   dossier partagé et y déplace les photos (elles disparaissent alors de la
-   fenêtre principale).
+4. **Valider et déplacer** : crée le dossier `tag1_..._JJ-MM-AAAA_IPP` dans
+   le dossier partagé et y déplace les photos (elles disparaissent alors de
+   la fenêtre principale).
    **Annuler** : ferme la fenêtre sans rien déplacer ; les photos restent
    dans le dossier entrant, cochées ou non selon leur état précédent.
-   **Classer en non identifié** : déplace les photos vers
-   `_non_identifiees/<horodatage>/` dans le dossier partagé, pour un tri
-   manuel ultérieur, sans exiger d'IPP.
+   **Classer en non identifié** : n'exige pas d'IPP, mais les tags cochés
+   restent utilisés : déplace les photos vers
+   `_non_identifiees/tag1_..._JJ-MM-AAAA_HHMMSS/` dans le dossier partagé
+   (l'heure précise garantit un dossier distinct par session, faute d'IPP
+   pour les différencier — deux sessions non identifiées aux mêmes tags et
+   à la même date ne se retrouvent donc jamais mélangées), pour un tri
+   manuel ultérieur.
 
 ## Gestion des erreurs
 

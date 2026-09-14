@@ -317,7 +317,14 @@ class App:
         )
         sort_combo.pack(side="left", padx=(10, 0))
         sort_combo.bind("<<ComboboxSelected>>", self._on_sort_changed)
-        Tooltip(sort_combo, "Trier les photos affichées")
+        # Défilement à la molette/au trackpad pour changer directement le
+        # tri sans ouvrir le menu : le combobox natif de Tk ne le propose
+        # pas par défaut. `break` empêche en plus le défilement global de
+        # la liste (voir _on_global_mousewheel) de s'y ajouter.
+        sort_combo.bind("<MouseWheel>", self._on_sort_combo_wheel)
+        sort_combo.bind("<Button-4>", self._on_sort_combo_wheel)
+        sort_combo.bind("<Button-5>", self._on_sort_combo_wheel)
+        Tooltip(sort_combo, "Trier les photos affichées (molette pour changer directement)")
 
         selection_bar = ttk.Frame(self.root, padding=(10, 6), style="SelectionBar.TFrame")
         selection_bar.pack(fill="x")
@@ -342,6 +349,17 @@ class App:
             burst_btn,
             "Cherche et coche un groupe de photos prises à moins de\n"
             f"{BURST_GAP_MINUTES} minutes d'intervalle (calculé seulement au clic).",
+        )
+        ttk.Label(quick, text=" · ", style="Muted.TLabel").pack(side="left")
+        delete_btn = ttk.Button(
+            quick, text="🗑 Supprimer définitivement", style="DangerLink.TButton",
+            command=self._delete_selected_photos,
+        )
+        delete_btn.pack(side="left")
+        Tooltip(
+            delete_btn,
+            "Efface du disque les photos cochées (irréversible) — pour les\n"
+            "photos inutiles (doublons, ratées...), pas pour un simple tri.",
         )
         ttk.Label(
             selection_bar, text="Astuce : cliquez-glissez pour sélectionner plusieurs photos à la fois",
@@ -416,6 +434,12 @@ class App:
             command=self._create_session_from_selection,
         )
         self._create_session_btn.pack(side="right")
+        # Présélectionné dès l'ouverture : la touche Entrée le déclenche
+        # directement, sans clic, pour enchaîner rapidement sélection →
+        # session. La liaison ci-dessous fonctionne aussi si le focus
+        # s'est déplacé ailleurs entre-temps (case à cocher, recherche...).
+        self._create_session_btn.focus_set()
+        self.root.bind("<Return>", lambda _e: self._create_session_from_selection())
 
     def _on_global_mousewheel(self, event: tk.Event) -> None:
         try:
@@ -443,6 +467,16 @@ class App:
     def _on_sort_changed(self, _event: tk.Event) -> None:
         self._sort_key = _SORT_KEYS.get(self._sort_var.get(), "date")
         self._relayout()
+
+    def _on_sort_combo_wheel(self, event: tk.Event) -> str:
+        current = _SORT_OPTIONS.index(self._sort_var.get())
+        up = event.num == 4 if getattr(event, "num", None) in (4, 5) else event.delta > 0
+        new_index = max(0, min(len(_SORT_OPTIONS) - 1, current + (-1 if up else 1)))
+        if new_index != current:
+            self._sort_var.set(_SORT_OPTIONS[new_index])
+            self._sort_key = _SORT_KEYS[_SORT_OPTIONS[new_index]]
+            self._relayout()
+        return "break"  # évite que le défilement global fasse aussi défiler la liste
 
     def _schedule_relayout(self) -> None:
         # Évite de recalculer toute la mise en page à chaque frappe pendant
@@ -519,11 +553,29 @@ class App:
             clusters.append(current)
         return clusters
 
+    def _display_order_key(self, path: Path):
+        """Position d'une photo dans l'ordre d'affichage actuel (tri en
+        cours). Utilisé pour que "Trouver une rafale" propose d'abord le
+        groupe qui apparaît en premier dans la liste telle qu'elle est
+        actuellement triée — pas nécessairement le plus ancien."""
+        if self._sort_key == "name":
+            return path.name.lower()
+        if self._sort_key == "arrival":
+            return self._arrival_seq.get(path, 0)
+        return self._date_sort_key(path)
+
     def _find_one_burst(self) -> None:
         """Cherche, seulement au clic, un groupe de photos rapprochées dans
-        le temps pas encore entièrement coché, et le sélectionne. Un
-        nouveau clic (une fois ce groupe traité) en trouve un autre."""
-        for cluster in self._compute_time_clusters():
+        le temps pas encore entièrement coché, et le sélectionne — en
+        commençant par celui qui apparaît le plus haut dans la liste telle
+        qu'affichée (pas forcément le plus ancien : avec le tri par défaut,
+        le plus récent est en haut). Un nouveau clic (une fois ce groupe
+        traité) en trouve un autre."""
+        clusters = sorted(
+            self._compute_time_clusters(),
+            key=lambda cluster: min(self._display_order_key(p) for p in cluster),
+        )
+        for cluster in clusters:
             if len(cluster) < 2:
                 continue
             if all(self._selected.get(p, False) for p in cluster):
@@ -544,6 +596,50 @@ class App:
             "affichées et pas encore entièrement cochées.",
             parent=self.root,
         )
+
+    def _delete_selected_photos(self) -> None:
+        """Efface définitivement du disque les photos actuellement
+        cochées (irréversible) : pour les doublons, ratées, ou photos
+        sans intérêt qu'il ne sert à rien de garder jusqu'au tri. À ne
+        pas confondre avec le bouton « ✕ » de la fenêtre de session, qui
+        lui ne fait que retirer une photo d'une session en cours sans
+        rien supprimer."""
+        selected = [p for p in self._filtered_paths() if self._selected.get(p, False)]
+        if not selected:
+            messagebox.showinfo(
+                "Aucune sélection", "Cochez au moins une photo à supprimer.", parent=self.root
+            )
+            return
+        if not messagebox.askyesno(
+            "Supprimer définitivement",
+            f"Supprimer définitivement {len(selected)} photo(s) du dossier entrant ?\n\n"
+            "Les fichiers seront effacés du disque, pas seulement retirés de cette liste. "
+            "Cette action est irréversible.",
+            icon="warning",
+            parent=self.root,
+        ):
+            return
+
+        deleted, errors = 0, []
+        for path in selected:
+            try:
+                path.unlink()
+            except OSError as exc:
+                logger.error("Impossible de supprimer %s : %s", path, exc)
+                errors.append(f"{path.name} : {exc}")
+                continue
+            deleted += 1
+            self._remove_thumbnail(path)
+        self._relayout()
+
+        if deleted:
+            ToastNotification(self.root, f"{deleted} photo(s) supprimée(s) définitivement.", kind="warn")
+        if errors:
+            messagebox.showerror(
+                "Suppression incomplète",
+                f"{deleted} photo(s) supprimée(s). Certaines n'ont pas pu l'être :\n\n" + "\n".join(errors),
+                parent=self.root,
+            )
 
     # -- sélection par glisser-déposer -------------------------------------
     # La sélection est mise à jour en direct pendant le glissement, sur le
@@ -579,8 +675,36 @@ class App:
             _x0, y0 = self._drag_start
             _x1, y1 = self._canvas_relative_point(event)
             self._apply_drag_selection(y0, y1)
+        else:
+            # Simple clic (pas de glissement) : bascule la sélection de la
+            # photo cliquée, comme un clic sur sa case à cocher — pratique
+            # pour (dé)sélectionner une seule photo sans viser précisément
+            # la case, et pour la désélectionner d'un second clic. La case
+            # à cocher gère déjà elle-même son propre clic (ttk le fait
+            # nativement), donc on ne double-bascule pas si c'est elle qui
+            # a reçu l'événement.
+            if not isinstance(event.widget, ttk.Checkbutton):
+                _x0, y0 = self._drag_start
+                self._toggle_photo_at(y0)
         self._drag_start = None
         self._drag_active = False
+
+    def _toggle_photo_at(self, y: float) -> None:
+        if not self._display_rows:
+            return
+        idx = max(bisect.bisect_right(self._display_row_tops, y) - 1, 0)
+        if idx >= len(self._display_rows):
+            return
+        spec = self._display_rows[idx]
+        if spec[0] != "photo":
+            return
+        path = spec[1]
+        new_val = not self._selected.get(path, False)
+        self._selected[path] = new_val
+        slot = self._path_to_slot.get(path)
+        if slot is not None:
+            slot["var"].set(1 if new_val else 0)
+        self._update_selection_count()
 
     def _apply_drag_selection(self, y0: float, y1: float) -> None:
         if not self._display_rows:
@@ -865,11 +989,15 @@ class App:
         slot["date_label"] = date_label
         self._bind_hover_highlight(date_label, row, image_label, name_label)
 
-        # Le glisser-déposer doit fonctionner depuis n'importe quel point
-        # de la ligne (vignette, nom, date...), pas seulement le fond de la
-        # ligne : chaque sous-widget est une fenêtre distincte qui ne
-        # reçoit pas automatiquement les événements liés sur son parent.
-        for widget in (row, checkbox, image_container, image_label, zoom_btn, name_label, date_label):
+        # Le glisser-déposer (et le clic simple, voir _on_drag_end) doit
+        # fonctionner depuis n'importe quel point de la ligne (vignette,
+        # nom, date...), pas seulement le fond de la ligne : chaque
+        # sous-widget est une fenêtre distincte qui ne reçoit pas
+        # automatiquement les événements liés sur son parent. zoom_btn est
+        # volontairement exclu : <Button-1> est un synonyme de
+        # <ButtonPress-1>, donc les lier tous les deux sur ce même widget
+        # écraserait son ouverture de l'aperçu agrandi.
+        for widget in (row, checkbox, image_container, image_label, name_label, date_label):
             widget.bind("<ButtonPress-1>", self._on_drag_start)
             widget.bind("<B1-Motion>", self._on_drag_motion)
             widget.bind("<ButtonRelease-1>", self._on_drag_end)
