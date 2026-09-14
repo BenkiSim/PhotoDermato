@@ -113,13 +113,19 @@ dossier partagé dans l'explorateur de fichiers du système.
 - **Sélection rapide** : boutons « Tout sélectionner », « Aucune »,
   « Inverser », un clic sur une photo (dé)sélectionne juste celle-ci (un
   second clic l'annule), et le glisser-déposer pour plusieurs à la fois.
+- **Repère visuel des rafales** : les groupes de 2 photos ou plus prises à
+  moins de 5 minutes d'intervalle sont teintés discrètement dans la liste
+  (deux teintes neutres alternées d'un groupe au suivant), pour les
+  repérer d'un coup d'œil avant même de cliquer sur « Trouver une
+  rafale ». Une photo cochée reste mise en évidence par la couleur de
+  sélection, prioritaire sur cette teinte.
 - **« 🔗 Trouver une rafale »** (à côté du bouton « Créer une session »,
   en bas) : au clic (jamais en continu), sélectionne — à la place de la
   sélection précédente, jamais en s'y ajoutant — le groupe de photos
-  prises à moins de 5 minutes d'intervalle qui apparaît en premier dans
-  la liste telle qu'affichée (pas nécessairement le plus ancien : avec le
-  tri par défaut, c'est le plus récent, en haut). Cliquer à nouveau
-  propose la rafale suivante, en boucle.
+  repéré ci-dessus qui apparaît en premier dans la liste telle
+  qu'affichée (pas nécessairement le plus ancien : avec le tri par
+  défaut, c'est le plus récent, en haut). Cliquer à nouveau propose la
+  rafale suivante, en boucle.
 - **« 🗑 Supprimer définitivement »** : pour les photos inutiles (doublons,
   ratées...) qu'il ne sert à rien de garder jusqu'au tri — efface du
   disque les photos cochées, après confirmation (irréversible). À ne pas

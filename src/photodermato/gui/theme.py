@@ -25,6 +25,8 @@ class Palette:
     warn_soft: str
     danger: str
     danger_soft: str
+    burst_a: str
+    burst_b: str
 
 
 PALETTE = Palette(
@@ -44,6 +46,13 @@ PALETTE = Palette(
     warn_soft="#F7ECDC",
     danger="#AE3B32",
     danger_soft="#F8E7E4",
+    # Repère visuel des rafales (groupes de photos rapprochées dans le
+    # temps) dans la liste principale : deux teintes neutres, alternées
+    # d'un groupe au suivant, volontairement distinctes de accent_soft
+    # (réservée à la sélection) et des teintes good/warn/danger (qui
+    # porteraient une connotation de statut hors de propos ici).
+    burst_a="#EEF0F7",
+    burst_b="#F3EFE4",
 )
 
 # Palette réservée aux pastilles de catégorie de tags (distincte de la
@@ -157,6 +166,13 @@ def apply_theme(root: tk.Tk) -> ttk.Style:
     # Lignes de la liste principale : fond plat, sans bordure ni relief.
     style.configure("Row.TFrame", background=palette.paper, borderwidth=0, relief="flat")
     style.configure("RowSelected.TFrame", background=palette.accent_soft, borderwidth=0, relief="flat")
+    # Repère visuel des rafales (voir _recompute_burst_membership dans
+    # main.py) : deux teintes alternées d'un groupe de photos rapprochées
+    # au suivant, pour les distinguer d'un coup d'œil avant même de
+    # cliquer sur « Trouver une rafale ». Priorité à RowSelected.TFrame
+    # dès qu'une photo du groupe est cochée.
+    style.configure("Burst1.TFrame", background=palette.burst_a, borderwidth=0, relief="flat")
+    style.configure("Burst2.TFrame", background=palette.burst_b, borderwidth=0, relief="flat")
     style.configure("Preview.TFrame", background=palette.surface_muted)
 
     style.configure("Muted.TLabel", background=palette.paper, foreground=palette.muted, font=FONT_SMALL)

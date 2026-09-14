@@ -192,6 +192,11 @@ class App:
         # ajouter, et fait avancer ce curseur pour proposer une rafale
         # différente au clic suivant.
         self._burst_cursor = 0
+        # Repère visuel : chemin -> 0/1 pour les photos appartenant à un
+        # groupe de rafale (2 photos ou plus rapprochées dans le temps),
+        # recalculé à chaque _relayout(). Absent du dictionnaire = photo
+        # isolée, pas de teinte particulière.
+        self._burst_membership: dict[Path, int] = {}
         self._last_refresh: Optional[datetime] = None
         self._pending_new_paths: list[Path] = []
         self._thumbnail_batch_after_id: Optional[str] = None
@@ -431,9 +436,10 @@ class App:
         burst_btn.pack(side="right", padx=(0, 10))
         Tooltip(
             burst_btn,
-            "Cherche et coche un groupe de photos prises à moins de\n"
+            "Coche un groupe de photos prises à moins de\n"
             f"{BURST_GAP_MINUTES} minutes d'intervalle, à la place de la\n"
-            "sélection précédente (calculé seulement au clic).",
+            "sélection précédente. Ces groupes sont déjà repérés par une\n"
+            "légère teinte dans la liste, avant même de cliquer.",
         )
 
         add_existing_btn = ttk.Button(
@@ -581,6 +587,38 @@ class App:
             return self._arrival_seq.get(path, 0)
         return self._date_sort_key(path)
 
+    def _ordered_bursts(self) -> list[list[Path]]:
+        """Groupes de rafale (2 photos ou plus rapprochées dans le temps),
+        dans l'ordre où ils apparaissent dans la liste telle qu'affichée
+        (pas forcément l'ordre chronologique : avec le tri par défaut, le
+        plus récent est en haut). Base commune à _find_one_burst (choisir
+        quel groupe sélectionner) et _recompute_burst_membership (les
+        repérer visuellement dans la liste)."""
+        clusters = [c for c in self._compute_time_clusters() if len(c) >= 2]
+        clusters.sort(key=lambda cluster: min(self._display_order_key(p) for p in cluster))
+        return clusters
+
+    def _recompute_burst_membership(self) -> None:
+        """Recalcule quelles photos appartiennent à un groupe de rafale,
+        pour les teinter dans la liste (voir _row_style_for) — repère
+        visuel indépendant de toute sélection, recalculé à chaque
+        _relayout() (nouvelles photos, tri changé...)."""
+        self._burst_membership = {}
+        for index, cluster in enumerate(self._ordered_bursts()):
+            tint = index % 2
+            for path in cluster:
+                self._burst_membership[path] = tint
+
+    def _row_style_for(self, path: Path, selected: bool) -> str:
+        if selected:
+            return "RowSelected.TFrame"
+        tint = self._burst_membership.get(path)
+        if tint == 0:
+            return "Burst1.TFrame"
+        if tint == 1:
+            return "Burst2.TFrame"
+        return "Row.TFrame"
+
     def _find_one_burst(self) -> bool:
         """Sélectionne, seulement au clic, un groupe de photos rapprochées
         dans le temps — en commençant par celui qui apparaît le plus haut
@@ -591,8 +629,7 @@ class App:
         clic fait avancer un curseur interne pour proposer la rafale
         suivante (en boucle une fois toutes parcourues). Renvoie True si
         une rafale a été trouvée et sélectionnée."""
-        clusters = [c for c in self._compute_time_clusters() if len(c) >= 2]
-        clusters.sort(key=lambda cluster: min(self._display_order_key(p) for p in cluster))
+        clusters = self._ordered_bursts()
         if not clusters:
             self._burst_cursor = 0
             messagebox.showinfo(
@@ -966,7 +1003,7 @@ class App:
                 return
             self._selected[p] = bool(s["var"].get())
             try:
-                s["frame"].configure(style="RowSelected.TFrame" if self._selected[p] else "Row.TFrame")
+                s["frame"].configure(style=self._row_style_for(p, self._selected[p]))
             except tk.TclError:
                 pass
             self._update_selection_count()
@@ -1043,7 +1080,7 @@ class App:
         slot["path"] = path
         selected = self._selected.get(path, False)
         slot["var"].set(1 if selected else 0)
-        slot["frame"].configure(style="RowSelected.TFrame" if selected else "Row.TFrame")
+        slot["frame"].configure(style=self._row_style_for(path, selected))
 
         thumb = self._thumbnail_refs.get(path)
         if thumb is not None:
@@ -1195,6 +1232,7 @@ class App:
         self._capture_dt_cache.pop(path, None)
         self._path_to_slot.pop(path, None)
         self._arrival_seq.pop(path, None)
+        self._burst_membership.pop(path, None)
         if path in self._ordered_paths:
             self._ordered_paths.remove(path)
 
@@ -1233,6 +1271,7 @@ class App:
 
     def _relayout(self) -> None:
         self._burst_cursor = 0  # le contenu affiché change : on repart de la première rafale
+        self._recompute_burst_membership()
         visible = self._filtered_paths()
 
         if not visible:
