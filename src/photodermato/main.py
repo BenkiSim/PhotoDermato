@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import bisect
+import hashlib
 import logging
 import multiprocessing
 import queue
@@ -33,11 +35,25 @@ SEARCH_DEBOUNCE_MS = 150
 BURST_GAP_MINUTES = 5
 # Délai maximal accordé au décodage d'une photo (vignette + date EXIF)
 # avant de l'abandonner et de passer à la suivante : certains fichiers
-# (énormes, corrompus, ou avec des métadonnées EXIF malformées pouvant
-# provoquer une boucle dans certaines versions de Pillow) peuvent bloquer
-# indéfiniment un décodage classique. Voir _decode_photo_worker.
+# (énormes, corrompus, ou avec des métadonnées EXIF malformées) peuvent
+# bloquer indéfiniment un décodage classique. Voir _decode_photo_worker.
 THUMBNAIL_DECODE_TIMEOUT_SECONDS = 6
 THUMBNAIL_POLL_MS = 30
+# Nombre de photos décodées "en même temps" (chacune dans son propre
+# thread de travail) : tire parti des processeurs multi-cœurs pour réduire
+# le temps de chargement total d'un gros dossier entrant, sans pour autant
+# créer un thread par photo d'un coup (inutile et plus lourd).
+MAX_CONCURRENT_DECODES = 4
+# Nombre de lignes "réellement construites" (widgets Tk) dans la liste :
+# bien moins que le nombre de photos affichées, quel qu'il soit. Seules
+# les lignes visibles à l'écran (+ une marge) occupent un de ces
+# emplacements ; en faire défiler la liste change simplement quelle photo
+# chaque emplacement affiche, au lieu de créer/détruire des widgets à
+# chaque photo. C'est ce qui garde le chargement et le défilement rapides
+# même avec plusieurs centaines, voire milliers, de photos accumulées.
+INITIAL_ROW_POOL_SIZE = 40
+INITIAL_HEADER_POOL_SIZE = 8
+RENDER_BUFFER_PX = 400
 _MONTHS_FR = [
     "janvier", "février", "mars", "avril", "mai", "juin",
     "juillet", "août", "septembre", "octobre", "novembre", "décembre",
@@ -55,8 +71,27 @@ def _format_day_label(day: date) -> str:
     return f"{day.day} {_MONTHS_FR[day.month - 1]} {day.year}"
 
 
+def _thumbnail_cache_file(cache_dir: Path, path: Path) -> Optional[Path]:
+    """Chemin du fichier de vignette mis en cache pour cette photo, ou None
+    si son état (taille, date de modification) n'a pas pu être lu. La clé
+    inclut la taille et la date de modification : si le fichier change
+    (remplacé, resynchronisé...), une nouvelle clé est calculée et l'ancien
+    cache est simplement ignoré plutôt qu'invalidé explicitement."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    key = hashlib.sha1(
+        f"{path}|{stat.st_mtime_ns}|{stat.st_size}".encode("utf-8", "surrogateescape")
+    ).hexdigest()
+    return cache_dir / f"{key}.png"
+
+
 def _decode_photo_worker(
-    path: Path, size: tuple[int, int], result_queue: "queue.Queue"
+    path: Path,
+    size: tuple[int, int],
+    result_queue: "queue.Queue",
+    cache_dir: Optional[Path],
 ) -> None:
     """Exécuté dans un thread de travail séparé, jamais dans le thread
     principal (celui de Tk) : décode la vignette et lit la date de prise
@@ -66,11 +101,40 @@ def _decode_photo_worker(
     reste de l'application, qui ne se fige plus jamais en l'attendant —
     voir App._process_thumbnail_batch, qui abandonne l'attente après
     THUMBNAIL_DECODE_TIMEOUT_SECONDS et passe à la photo suivante sans
-    bloquer le chargement des autres."""
+    bloquer le chargement des autres.
+
+    Si une vignette déjà décodée pour ce fichier (même taille, même date
+    de modification) existe dans le cache disque, elle est relue
+    directement au lieu de redécoder la photo originale : un
+    rafraîchissement ou un redémarrage répété sur un dossier entrant qui
+    n'a pas beaucoup changé devient alors quasi instantané."""
     thumb_image: Optional[Image.Image] = None
     error: Optional[str] = None
+    cache_file = _thumbnail_cache_file(cache_dir, path) if cache_dir is not None else None
+
+    if cache_file is not None and cache_file.exists():
+        try:
+            with Image.open(cache_file) as cached:
+                thumb_image = cached.convert("RGB").copy()
+        except Exception:
+            thumb_image = None  # cache corrompu/illisible : on retombe sur un décodage normal
+
+    if thumb_image is not None:
+        # La date EXIF n'est pas mise en cache (le format du cache reste
+        # une simple image) : sa lecture seule, sans décodage des pixels,
+        # reste rapide même à chaque rafraîchissement.
+        capture_dt = exif_utils.get_capture_datetime(path)
+        result_queue.put((path, thumb_image, capture_dt, None))
+        return
+
+    capture_dt = None
     try:
         with Image.open(path) as img:
+            # Date EXIF lue sur l'objet déjà ouvert : évite d'ouvrir deux
+            # fois le même fichier (une fois pour la vignette, une fois
+            # pour la date), ce qui comptait double sur le disque à chaque
+            # photo d'un gros import.
+            capture_dt = exif_utils.capture_datetime_from_image(img)
             # Décodage direct à taille réduite (bien plus rapide qu'un
             # décodage plein format suivi d'un redimensionnement) :
             # important pour rester fluide avec beaucoup de photos de
@@ -81,15 +145,31 @@ def _decode_photo_worker(
             thumb_image = img.copy()  # indépendante du fichier, transmissible entre threads
     except Exception as exc:
         error = str(exc)
-    capture_dt = exif_utils.get_capture_datetime(path)
-    result_queue.put((thumb_image, capture_dt, error))
+
+    if thumb_image is not None and cache_file is not None:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            thumb_image.save(cache_file, format="PNG")
+        except Exception:
+            pass  # le cache est une simple optimisation, jamais bloquant
+
+    result_queue.put((path, thumb_image, capture_dt, error))
 
 
 class App:
     """Fenêtre principale permanente : affiche en continu les photos du
     dossier entrant, permet de les sélectionner à la souris et de créer une
     session manuellement à partir de la sélection (aucun regroupement
-    automatique)."""
+    automatique).
+
+    La liste est "virtualisée" : quel que soit le nombre de photos
+    affichées (de quelques-unes à plusieurs milliers), seul un petit
+    nombre fixe de lignes est réellement construit sous forme de widgets
+    Tk (voir _row_pool/_header_pool) — juste de quoi couvrir la zone
+    visible à l'écran, plus une marge. Faire défiler la liste change
+    simplement quelle photo chaque emplacement affiche ; ça garde le
+    chargement et le défilement rapides indépendamment du nombre total de
+    photos accumulées dans le dossier entrant."""
 
     def __init__(self, config_path: str):
         self.config = load_config(config_path)
@@ -100,11 +180,9 @@ class App:
             self.config.incoming_folder, self.config.image_extensions, self.config.stability_checks
         )
         self._ordered_paths: list[Path] = []
-        self._selected_vars: dict[Path, tk.IntVar] = {}
-        self._cells: dict[Path, ttk.Frame] = {}
+        self._selected: dict[Path, bool] = {}
         self._thumbnail_refs: dict[Path, ImageTk.PhotoImage] = {}
         self._capture_dt_cache: dict[Path, Optional[datetime]] = {}
-        self._day_header_widgets: list[tk.Widget] = []
         self._current_dialog: Optional[ConfirmationWindow] = None
         self._drag_start: Optional[tuple[float, float]] = None
         self._drag_active = False
@@ -117,16 +195,39 @@ class App:
         self._load_progress_done = 0
         self._loading = False
         self._retry_count = 0
-        # Décodage de la photo en cours de chargement : effectué dans un
-        # thread de travail séparé (voir _decode_photo_worker), jamais
-        # dans le thread principal, pour qu'une photo anormalement longue
-        # à traiter ne fige jamais l'interface. `_pending_thread` est
-        # "daemon" : même abandonné (timeout dépassé), il ne peut jamais
-        # empêcher l'application de se fermer.
-        self._pending_thread: Optional[threading.Thread] = None
-        self._pending_result_queue: Optional["queue.Queue"] = None
-        self._pending_thumbnail_path: Optional[Path] = None
-        self._pending_deadline = 0.0
+        # Décodage des photos en attente : jusqu'à MAX_CONCURRENT_DECODES
+        # threads de travail simultanés (voir _decode_photo_worker),
+        # jamais dans le thread principal, pour qu'une (ou plusieurs)
+        # photo(s) anormalement longue(s) à traiter ne fige(nt) jamais
+        # l'interface. Chaque thread est "daemon" : même abandonné (délai
+        # dépassé), il ne peut jamais empêcher l'application de se fermer.
+        self._decode_result_queue: "queue.Queue" = queue.Queue()
+        self._in_flight_deadlines: dict[Path, float] = {}
+        self._abandoned_paths: set[Path] = set()
+        # Ordre réel de découverte des photos, indépendant de l'ordre dans
+        # lequel leur décodage se termine (voir _process_thumbnail_batch) :
+        # utilisé par le tri "Ordre d'arrivée".
+        self._arrival_seq: dict[Path, int] = {}
+        self._next_arrival_seq = 0
+        # Vignettes déjà décodées mises en cache sur le disque, à côté du
+        # fichier de log : accélère les rafraîchissements/redémarrages
+        # suivants sur un dossier entrant qui n'a pas beaucoup changé.
+        self._thumbnail_cache_dir = self.config.log_file.parent / "vignettes_cache"
+
+        # -- liste virtualisée : modèle d'affichage --------------------
+        # Liste à plat de ce qui doit apparaître, dans l'ordre : soit un
+        # en-tête de jour ("header", date, nombre), soit une photo
+        # ("photo", chemin). Reconstruite à chaque _relayout() (recherche,
+        # tri, nouvelles photos...) ; c'est une opération légère (pas de
+        # création de widgets), rapide même avec des milliers de photos.
+        self._display_rows: list[tuple] = []
+        self._display_row_tops: list[int] = []
+        self._display_total_height = 0
+        self._path_to_slot: dict[Path, dict] = {}
+        self._row_pool: list[dict] = []
+        self._header_pool: list[dict] = []
+        self._row_height = 1
+        self._header_height = 1
 
         self.root = tk.Tk()
         # Filet de sécurité : par défaut, une erreur survenant pendant un
@@ -260,44 +361,49 @@ class App:
         self._content_frame = content
 
         self._canvas = tk.Canvas(content, highlightthickness=0, background=theme.current_palette().paper)
-        scrollbar = ttk.Scrollbar(content, orient="vertical", command=self._canvas.yview)
-        self._grid_frame = ttk.Frame(self._canvas)
-        self._grid_frame.columnconfigure(0, weight=1)
-        self._grid_frame.bind(
-            "<Configure>", lambda e: self._canvas.configure(scrollregion=self._canvas.bbox("all"))
-        )
-        canvas_window = self._canvas.create_window((0, 0), window=self._grid_frame, anchor="nw")
-        # Les lignes (sticky="ew") s'étirent sur toute la largeur affichée,
-        # pas seulement sur la largeur de leur contenu : la surbrillance de
-        # sélection couvre alors toute la ligne, et le glisser-déposer
-        # fonctionne aussi dans l'espace vide à droite.
-        self._canvas.bind("<Configure>", lambda e: self._canvas.itemconfigure(canvas_window, width=e.width))
-        self._canvas.configure(yscrollcommand=scrollbar.set)
+        self._scrollbar = ttk.Scrollbar(content, orient="vertical", command=self._canvas.yview)
+        self._canvas.configure(yscrollcommand=self._on_canvas_yscroll)
         self._canvas.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
+        self._scrollbar.pack(side="right", fill="y")
+        self._canvas.bind("<Configure>", self._on_canvas_configure)
 
-        for widget in (self._canvas, self._grid_frame):
-            widget.bind("<ButtonPress-1>", self._on_drag_start)
-            widget.bind("<B1-Motion>", self._on_drag_motion)
-            widget.bind("<ButtonRelease-1>", self._on_drag_end)
-            # Défilement à la molette/au trackpad (auparavant seule la barre
-            # de défilement à la souris fonctionnait).
-            widget.bind("<MouseWheel>", self._on_mousewheel)
-            widget.bind("<Button-4>", lambda _e: self._canvas.yview_scroll(-1, "units"))
-            widget.bind("<Button-5>", lambda _e: self._canvas.yview_scroll(1, "units"))
+        self._canvas.bind("<ButtonPress-1>", self._on_drag_start)
+        self._canvas.bind("<B1-Motion>", self._on_drag_motion)
+        self._canvas.bind("<ButtonRelease-1>", self._on_drag_end)
 
-        self._empty_label = ttk.Label(
-            self._grid_frame,
-            text=(
-                "Cliquez sur « 🔄 Actualiser » pour charger les photos du\n"
-                "dossier entrant surveillé :\n"
-                f"{self.config.incoming_folder}"
-            ),
-            padding=30,
-            justify="center",
-            style="Muted.TLabel",
+        # Défilement à la molette/au trackpad, où que le pointeur se
+        # trouve dans la fenêtre principale (une seule liaison globale,
+        # plutôt qu'une par ligne/sous-élément — moins coûteux à construire
+        # et fonctionne partout, y compris au-dessus de la barre d'outils).
+        # Filtré pour ne jamais agir si le pointeur est au-dessus d'une
+        # autre fenêtre (session, aperçu photo), qui gère son propre
+        # défilement.
+        self.root.bind_all("<MouseWheel>", self._on_global_mousewheel)
+        self.root.bind_all("<Button-4>", self._on_global_mousewheel)
+        self.root.bind_all("<Button-5>", self._on_global_mousewheel)
+
+        # Étiquette affichée à la place de la liste quand il n'y a encore
+        # aucune photo, ou qu'aucune ne correspond à la recherche en cours.
+        self._empty_label = ttk.Label(self._canvas, padding=30, justify="center", style="Muted.TLabel")
+        self._empty_label_item = self._canvas.create_window(0, 0, window=self._empty_label, anchor="nw", state="hidden")
+
+        # Bassin fixe de lignes/en-têtes réellement construits (voir la
+        # docstring de App) : créés une fois pour toutes ici, jamais un par
+        # photo. _ensure_pool_size peut l'agrandir plus tard si besoin
+        # (très grand écran).
+        for _ in range(INITIAL_ROW_POOL_SIZE):
+            self._row_pool.append(self._create_row_slot())
+        for _ in range(INITIAL_HEADER_POOL_SIZE):
+            self._header_pool.append(self._create_header_slot())
+        self.root.update_idletasks()
+        self._row_height = max(self._row_pool[0]["frame"].winfo_reqheight() + 2, 1)
+        self._header_height = max(self._header_pool[0]["frame"].winfo_reqheight() + 18, 1)
+
+        self._show_placeholder(
+            "Cliquez sur « 🔄 Actualiser » pour charger les photos du\n"
+            "dossier entrant surveillé :\n"
+            f"{self.config.incoming_folder}"
         )
-        self._empty_label.grid(row=0, column=0)
 
         bottom = ttk.Frame(self.root, padding=10, style="Toolbar.TFrame")
         bottom.pack(fill="x")
@@ -311,11 +417,28 @@ class App:
         )
         self._create_session_btn.pack(side="right")
 
-    def _on_mousewheel(self, event: tk.Event) -> None:
-        # event.delta : multiples de 120 sous Windows, valeurs plus fines
-        # (souvent ±1) au trackpad macOS — dans les deux cas, un pas d'écran
-        # par événement donne un défilement fluide et prévisible.
-        self._canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+    def _on_global_mousewheel(self, event: tk.Event) -> None:
+        try:
+            if event.widget.winfo_toplevel() is not self.root:
+                return  # une autre fenêtre (session, aperçu photo) gère son propre défilement
+        except Exception:
+            return
+        # event.num : 4 (haut) / 5 (bas) sous X11 (Linux). event.delta :
+        # multiples de 120 sous Windows, valeurs plus fines (souvent ±1) au
+        # trackpad macOS — dans tous les cas, un pas d'écran par événement
+        # donne un défilement fluide et prévisible.
+        if getattr(event, "num", None) in (4, 5):
+            self._canvas.yview_scroll(-1 if event.num == 4 else 1, "units")
+        else:
+            self._canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+    def _on_canvas_yscroll(self, *args) -> None:
+        self._scrollbar.set(*args)
+        self._render_visible_rows()
+
+    def _on_canvas_configure(self, _event: tk.Event) -> None:
+        self._update_scrollregion()
+        self._render_visible_rows()
 
     def _on_sort_changed(self, _event: tk.Event) -> None:
         self._sort_key = _SORT_KEYS.get(self._sort_var.get(), "date")
@@ -346,16 +469,29 @@ class App:
     # -- sélection rapide -------------------------------------------------
     def _select_all_visible(self) -> None:
         for path in self._filtered_paths():
-            self._selected_vars[path].set(1)
+            self._selected[path] = True
+        self._resync_visible_selection()
 
     def _select_none(self) -> None:
-        for var in self._selected_vars.values():
-            var.set(0)
+        for path in list(self._selected.keys()):
+            self._selected[path] = False
+        self._resync_visible_selection()
 
     def _invert_selection_visible(self) -> None:
         for path in self._filtered_paths():
-            var = self._selected_vars[path]
-            var.set(0 if var.get() else 1)
+            self._selected[path] = not self._selected.get(path, False)
+        self._resync_visible_selection()
+
+    def _resync_visible_selection(self) -> None:
+        """Après un changement de sélection en masse (Tout sélectionner,
+        Aucune, Inverser, rafale...), répercute l'état sur les lignes
+        actuellement affichées à l'écran ; les lignes hors champ liront
+        l'état à jour directement depuis le modèle quand elles
+        redeviendront visibles."""
+        for slot in self._row_pool:
+            if slot["path"] is not None:
+                slot["var"].set(1 if self._selected.get(slot["path"], False) else 0)
+        self._update_selection_count()
 
     def _compute_time_clusters(self) -> list[list[Path]]:
         """Regroupe les photos actuellement affichées (recherche/filtre
@@ -390,10 +526,11 @@ class App:
         for cluster in self._compute_time_clusters():
             if len(cluster) < 2:
                 continue
-            if all(self._selected_vars[p].get() for p in cluster):
+            if all(self._selected.get(p, False) for p in cluster):
                 continue  # déjà entièrement sélectionné : rafale déjà traitée
             for path in cluster:
-                self._selected_vars[path].set(1)
+                self._selected[path] = True
+            self._resync_visible_selection()
             dt = self._capture_dt_cache[cluster[0]]
             ToastNotification(
                 self.root,
@@ -409,55 +546,69 @@ class App:
         )
 
     # -- sélection par glisser-déposer -------------------------------------
-    # La sélection est mise à jour en direct pendant le glissement (et non
-    # affichée via un rectangle dessiné sur le Canvas) : dans Tkinter, une
-    # fenêtre encapsulée dans un Canvas (nos vignettes) est toujours rendue
-    # au-dessus de ce qui y est dessiné, donc un rectangle de sélection y
-    # resterait invisible dès qu'il passe sous une photo. Surligner
-    # directement les cases concernées évite le problème et donne un
-    # retour visuel immédiat.
-    def _grid_relative_point(self, event: tk.Event) -> tuple[float, float]:
-        return (
-            event.x_root - self._grid_frame.winfo_rootx(),
-            event.y_root - self._grid_frame.winfo_rooty(),
-        )
+    # La sélection est mise à jour en direct pendant le glissement, sur le
+    # modèle (self._selected), pas sur des widgets : avec une liste
+    # virtualisée, la plupart des lignes traversées par le rectangle de
+    # glissement n'ont de toute façon pas de widget à l'écran. Les lignes
+    # actuellement visibles sont en plus restylées immédiatement pour un
+    # retour visuel fluide.
+    def _canvas_relative_point(self, event: tk.Event) -> tuple[float, float]:
+        x = event.x_root - self._canvas.winfo_rootx()
+        y = self._canvas.canvasy(event.y_root - self._canvas.winfo_rooty())
+        return (x, y)
 
     def _on_drag_start(self, event: tk.Event) -> None:
-        self._drag_start = self._grid_relative_point(event)
+        self._drag_start = self._canvas_relative_point(event)
         self._drag_active = False
 
     def _on_drag_motion(self, event: tk.Event) -> None:
         if self._drag_start is None:
             return
         x0, y0 = self._drag_start
-        x1, y1 = self._grid_relative_point(event)
+        x1, y1 = self._canvas_relative_point(event)
         if not self._drag_active:
             if abs(x1 - x0) < DRAG_THRESHOLD_PX and abs(y1 - y0) < DRAG_THRESHOLD_PX:
                 return  # simple clic, pas encore un glisser
             self._drag_active = True
-        self._apply_drag_selection(x0, y0, x1, y1)
+        self._apply_drag_selection(y0, y1)
 
     def _on_drag_end(self, event: tk.Event) -> None:
         if self._drag_start is None:
             return
         if self._drag_active:
-            x0, y0 = self._drag_start
-            x1, y1 = self._grid_relative_point(event)
-            self._apply_drag_selection(x0, y0, x1, y1)
+            _x0, y0 = self._drag_start
+            _x1, y1 = self._canvas_relative_point(event)
+            self._apply_drag_selection(y0, y1)
         self._drag_start = None
         self._drag_active = False
 
-    def _apply_drag_selection(self, x0: float, y0: float, x1: float, y1: float) -> None:
-        left, right = sorted((x0, x1))
+    def _apply_drag_selection(self, y0: float, y1: float) -> None:
+        if not self._display_rows:
+            return
         top, bottom = sorted((y0, y1))
-        for path in self._ordered_paths:
-            cell = self._cells[path]
-            if not cell.winfo_ismapped():
-                continue  # masquée par un filtre de recherche : ne pas la (dé)sélectionner
-            cx0, cy0 = cell.winfo_x(), cell.winfo_y()
-            cx1, cy1 = cx0 + cell.winfo_width(), cy0 + cell.winfo_height()
-            intersects = cx0 < right and cx1 > left and cy0 < bottom and cy1 > top
-            self._selected_vars[path].set(1 if intersects else 0)
+        # Ne parcourt que les lignes dont la position pourrait intersecter
+        # le rectangle de glissement (recherche binaire sur les positions
+        # déjà triées), plutôt que la liste entière : reste rapide même
+        # avec des milliers de photos affichées.
+        first_idx = max(bisect.bisect_right(self._display_row_tops, top) - 1, 0)
+        last_idx = min(bisect.bisect_left(self._display_row_tops, bottom), len(self._display_rows) - 1)
+
+        changed = False
+        for idx in range(first_idx, last_idx + 1):
+            spec = self._display_rows[idx]
+            if spec[0] != "photo":
+                continue
+            row_top = self._display_row_tops[idx]
+            intersects = row_top < bottom and (row_top + self._row_height) > top
+            path = spec[1]
+            if self._selected.get(path, False) != intersects:
+                self._selected[path] = intersects
+                changed = True
+                slot = self._path_to_slot.get(path)
+                if slot is not None:
+                    slot["var"].set(1 if intersects else 0)
+        if changed:
+            self._update_selection_count()
 
     # -- rafraîchissement du dossier entrant -----------------------------
     # Volontairement sans minuterie : le dossier entrant n'est vérifié que
@@ -523,67 +674,77 @@ class App:
                 self._end_loading()
 
     def _process_thumbnail_batch(self) -> None:
-        """Traite les photos en attente une par une, chacune décodée dans un
-        thread de travail séparé (voir _decode_photo_worker) avec un délai
-        maximal : une photo anormalement longue à décoder — fichier énorme,
-        corrompu, ou métadonnées EXIF malformées pouvant provoquer une
-        boucle dans certaines versions de Pillow — ne fige ainsi plus
-        jamais l'interface. Elle est simplement laissée de côté après
+        """Charge les photos en attente plusieurs à la fois (jusqu'à
+        MAX_CONCURRENT_DECODES threads de travail simultanés, voir
+        _decode_photo_worker), chacune avec un délai maximal : une photo
+        anormalement longue à décoder — fichier énorme, corrompu, ou
+        métadonnées EXIF malformées — n'a jamais l'occasion de figer
+        l'interface. Elle est simplement laissée de côté après
         THUMBNAIL_DECODE_TIMEOUT_SECONDS, et le chargement continue avec
         les suivantes."""
-        if self._pending_thread is None:
-            if not self._pending_new_paths:
-                self._thumbnail_batch_after_id = None
-                self._relayout()
-                self._end_loading()
-                return
+        now = time.monotonic()
+
+        while len(self._in_flight_deadlines) < MAX_CONCURRENT_DECODES and self._pending_new_paths:
             path = self._pending_new_paths.pop(0)
-            self._pending_thumbnail_path = path
-            self._pending_result_queue = queue.Queue(maxsize=1)
-            self._pending_thread = threading.Thread(
+            # Décodées en parallèle, plusieurs photos peuvent finir dans un
+            # ordre différent de celui où elles ont été trouvées (la plus
+            # petite ou la plus simple à décoder peut doubler les autres) :
+            # ce numéro d'ordre, attribué ici (pas à la fin du décodage),
+            # permet au tri "Ordre d'arrivée" de rester fidèle à l'ordre
+            # réel de découverte malgré le parallélisme.
+            self._arrival_seq[path] = self._next_arrival_seq
+            self._next_arrival_seq += 1
+            self._in_flight_deadlines[path] = now + THUMBNAIL_DECODE_TIMEOUT_SECONDS
+            threading.Thread(
                 target=_decode_photo_worker,
-                args=(path, THUMBNAIL_SIZE, self._pending_result_queue),
+                args=(path, THUMBNAIL_SIZE, self._decode_result_queue, self._thumbnail_cache_dir),
                 daemon=True,  # ne doit jamais empêcher l'application de se fermer
-            )
-            self._pending_deadline = time.monotonic() + THUMBNAIL_DECODE_TIMEOUT_SECONDS
-            self._pending_thread.start()
-            self._thumbnail_batch_after_id = self.root.after(1, self._process_thumbnail_batch)
-            return
+            ).start()
 
-        try:
-            thumb_image, capture_dt, error = self._pending_result_queue.get_nowait()
-        except queue.Empty:
-            if time.monotonic() < self._pending_deadline:
-                # Toujours en cours : on revérifie bientôt sans bloquer
-                # l'interface entre-temps (l'utilisateur peut continuer à
-                # faire défiler la liste, redimensionner la fenêtre...).
-                self._thumbnail_batch_after_id = self.root.after(THUMBNAIL_POLL_MS, self._process_thumbnail_batch)
-                return
-            logger.warning(
-                "Chargement de %s anormalement long (plus de %d secondes), photo laissée "
-                "de côté pour cette actualisation ; le chargement continue avec les suivantes.",
-                self._pending_thumbnail_path, THUMBNAIL_DECODE_TIMEOUT_SECONDS,
-            )
-            # Le thread abandonné continue en arrière-plan jusqu'à sa fin
-            # naturelle (rien en Python ne permet de l'interrompre de
-            # force), mais étant "daemon", il ne bloque jamais la fermeture
-            # de l'application, et l'interface n'est plus jamais gelée en
-            # l'attendant.
-            self._finish_one_thumbnail(self._pending_thumbnail_path, None, None)
-            self._thumbnail_batch_after_id = self.root.after(1, self._process_thumbnail_batch)
-            return
+        while True:
+            try:
+                path, thumb_image, capture_dt, error = self._decode_result_queue.get_nowait()
+            except queue.Empty:
+                break
+            if path in self._abandoned_paths:
+                # Résultat d'un décodage déjà abandonné pour dépassement de
+                # délai (voir plus bas) : arrivé trop tard, on l'ignore —
+                # la photo a déjà été ajoutée à la liste sans vignette.
+                self._abandoned_paths.discard(path)
+                continue
+            if path not in self._in_flight_deadlines:
+                continue  # filet de sécurité : résultat déjà traité
+            del self._in_flight_deadlines[path]
+            if error:
+                logger.warning("Impossible de générer la vignette pour %s : %s", path, error)
+            self._finish_one_thumbnail(path, thumb_image, capture_dt)
 
-        if error:
-            logger.warning("Impossible de générer la vignette pour %s : %s", self._pending_thumbnail_path, error)
-        self._finish_one_thumbnail(self._pending_thumbnail_path, thumb_image, capture_dt)
-        self._thumbnail_batch_after_id = self.root.after(1, self._process_thumbnail_batch)
+        for path, deadline in list(self._in_flight_deadlines.items()):
+            if now >= deadline:
+                logger.warning(
+                    "Chargement de %s anormalement long (plus de %d secondes), photo laissée "
+                    "de côté pour cette actualisation ; le chargement continue avec les suivantes.",
+                    path, THUMBNAIL_DECODE_TIMEOUT_SECONDS,
+                )
+                del self._in_flight_deadlines[path]
+                self._abandoned_paths.add(path)
+                # Le thread abandonné continue en arrière-plan jusqu'à sa
+                # fin naturelle (rien en Python ne permet de l'interrompre
+                # de force), mais étant "daemon", il ne bloque jamais la
+                # fermeture de l'application, et l'interface n'est plus
+                # jamais gelée en l'attendant.
+                self._finish_one_thumbnail(path, None, None)
+
+        if self._pending_new_paths or self._in_flight_deadlines:
+            self._thumbnail_batch_after_id = self.root.after(THUMBNAIL_POLL_MS, self._process_thumbnail_batch)
+        else:
+            self._thumbnail_batch_after_id = None
+            self._relayout()
+            self._end_loading()
 
     def _finish_one_thumbnail(
         self, path: Path, thumb_image: Optional[Image.Image], capture_dt: Optional[datetime]
     ) -> None:
-        self._pending_thread = None
-        self._pending_result_queue = None
-        self._pending_thumbnail_path = None
         # ImageTk.PhotoImage doit être créé dans le thread principal (Tk
         # n'est pas thread-safe) : c'est pourquoi le thread de travail
         # renvoie une image PIL ordinaire, convertie ici seulement.
@@ -595,6 +756,12 @@ class App:
             value=self._load_progress_done,
             maximum=self._load_progress_total,
         )
+        # Actualise la liste affichée progressivement pendant le
+        # chargement (pas seulement à la toute fin) : peu coûteux avec une
+        # liste virtualisée, et ça permet de voir les photos apparaître au
+        # fur et à mesure plutôt qu'un écran figé jusqu'au bout.
+        if self._load_progress_done % 20 == 0:
+            self._relayout()
 
     def _show_load_progress(
         self, text: str, *, indeterminate: bool = False, value: int = 0, maximum: int = 1
@@ -630,118 +797,232 @@ class App:
             date_label.configure(font=theme.FONT_SMALL, foreground=palette.muted)
 
         for widget in hover_widgets:
-            # add="+" : ne pas remplacer une éventuelle autre liaison déjà
-            # posée sur ce widget (HoverPreview lie aussi <Enter>/<Leave>
-            # sur la vignette).
             widget.bind("<Enter>", on_enter, add="+")
             widget.bind("<Leave>", on_leave, add="+")
 
-    def _make_zoom_button(self, master: tk.Misc, path: Path) -> tk.Label:
-        zoom_btn = tk.Label(
-            master, text="🔍", background="#222222", foreground="white", cursor="hand2", padx=3
+    # -- liste virtualisée : bassin de lignes réutilisables -----------------
+    def _open_zoom_for_slot(self, slot: dict) -> None:
+        if slot["path"] is not None:
+            ImageViewerWindow(self.root, slot["path"])
+
+    def _create_row_slot(self) -> dict:
+        """Construit une ligne (widgets Tk) destinée à être réutilisée pour
+        afficher n'importe quelle photo au fil du défilement — voir
+        _populate_row_slot. Appelé un nombre fixe de fois au démarrage
+        (INITIAL_ROW_POOL_SIZE), jamais une fois par photo."""
+        row = ttk.Frame(self._canvas, padding=6, style="Row.TFrame")
+        slot: dict = {"path": None, "frame": row}
+
+        var = tk.IntVar(value=0)
+
+        def _on_var_changed(*_a, s=slot) -> None:
+            p = s["path"]
+            if p is None:
+                return
+            self._selected[p] = bool(s["var"].get())
+            try:
+                s["frame"].configure(style="RowSelected.TFrame" if self._selected[p] else "Row.TFrame")
+            except tk.TclError:
+                pass
+            self._update_selection_count()
+
+        var.trace_add("write", _on_var_changed)
+        checkbox = ttk.Checkbutton(row, variable=var)
+        checkbox.pack(side="left")
+        slot["var"] = var
+        slot["checkbox"] = checkbox
+
+        # Conteneur de taille fixe (que la vignette soit affichable ou
+        # non) : la hauteur de ligne doit rester constante, c'est ce qui
+        # permet à la liste virtualisée de calculer la position de chaque
+        # ligne sans avoir à construire de widget pour elle.
+        image_container = tk.Frame(
+            row, width=THUMBNAIL_SIZE[0], height=THUMBNAIL_SIZE[1], background=theme.current_palette().paper
         )
-        zoom_btn.bind("<Button-1>", lambda e, p=path: ImageViewerWindow(self.root, p))
+        image_container.pack_propagate(False)
+        image_container.pack(side="left", padx=6)
+        image_label = ttk.Label(image_container, anchor="center")
+        image_label.pack(fill="both", expand=True)
+        image_label.bind("<Double-Button-1>", lambda e, s=slot: self._open_zoom_for_slot(s))
+        zoom_btn = tk.Label(
+            image_container, text="🔍", background="#222222", foreground="white", cursor="hand2", padx=3
+        )
+        zoom_btn.bind("<Button-1>", lambda e, s=slot: self._open_zoom_for_slot(s))
         Tooltip(zoom_btn, "Cliquer pour zoomer")
-        return zoom_btn
+        slot["image_container"] = image_container
+        slot["image_label"] = image_label
+        slot["zoom_btn"] = zoom_btn
+
+        name_label = ttk.Label(row, width=32, anchor="w", style="Mono.TLabel")
+        name_label.pack(side="left", padx=6)
+        slot["name_label"] = name_label
+
+        date_label = tk.Label(
+            row, font=theme.FONT_SMALL, foreground=theme.current_palette().muted,
+            background=theme.current_palette().paper,
+        )
+        date_label.pack(side="left", padx=6)
+        slot["date_label"] = date_label
+        self._bind_hover_highlight(date_label, row, image_label, name_label)
+
+        # Le glisser-déposer doit fonctionner depuis n'importe quel point
+        # de la ligne (vignette, nom, date...), pas seulement le fond de la
+        # ligne : chaque sous-widget est une fenêtre distincte qui ne
+        # reçoit pas automatiquement les événements liés sur son parent.
+        for widget in (row, checkbox, image_container, image_label, zoom_btn, name_label, date_label):
+            widget.bind("<ButtonPress-1>", self._on_drag_start)
+            widget.bind("<B1-Motion>", self._on_drag_motion)
+            widget.bind("<ButtonRelease-1>", self._on_drag_end)
+
+        slot["item"] = self._canvas.create_window(0, 0, window=row, anchor="nw", state="hidden")
+        return slot
+
+    def _populate_row_slot(self, slot: dict, path: Path) -> None:
+        # Important : affecter le nouveau chemin AVANT de toucher `var` —
+        # modifier `var` déclenche son "trace", qui lit `slot["path"]" pour
+        # savoir quelle photo (dé)sélectionner. Le faire dans le mauvais
+        # ordre écrirait l'état de la nouvelle photo sur l'ancienne.
+        slot["path"] = path
+        selected = self._selected.get(path, False)
+        slot["var"].set(1 if selected else 0)
+        slot["frame"].configure(style="RowSelected.TFrame" if selected else "Row.TFrame")
+
+        thumb = self._thumbnail_refs.get(path)
+        if thumb is not None:
+            slot["image_label"].configure(image=thumb, text="")
+            slot["zoom_btn"].place(relx=1.0, rely=0.0, anchor="ne")
+        else:
+            slot["image_label"].configure(image="", text="(illisible)")
+            slot["zoom_btn"].place_forget()
+
+        slot["name_label"].configure(text=path.name)
+        slot["date_label"].configure(text=self._format_capture_dt(path))
+
+    def _create_header_slot(self) -> dict:
+        palette = theme.current_palette()
+        row = ttk.Frame(self._canvas)
+        day_label = ttk.Label(row, style="DayHeader.TLabel")
+        day_label.pack(side="left")
+        count_label = ttk.Label(row, style="DayCount.TLabel")
+        count_label.pack(side="left")
+        sep = tk.Frame(row, height=1, background=palette.line)
+        sep.pack(side="left", fill="x", expand=True, padx=(10, 0))
+        item = self._canvas.create_window(0, 0, window=row, anchor="nw", state="hidden")
+        return {"frame": row, "day_label": day_label, "count_label": count_label, "sep": sep, "item": item}
+
+    def _populate_header_slot(self, slot: dict, day_key: Optional[date], count: int) -> None:
+        label = _format_day_label(day_key) if day_key is not None else "Date inconnue"
+        slot["day_label"].configure(text=label)
+        slot["count_label"].configure(text=f"  ·  {count} photo(s)")
+
+    def _ensure_pool_size(self, pool: list, create_fn, needed: int) -> None:
+        while len(pool) < needed:
+            pool.append(create_fn())
+
+    def _show_placeholder(self, text: str) -> None:
+        self._empty_label.configure(text=text)
+        self._canvas.itemconfigure(self._empty_label_item, state="normal")
+        for slot in self._row_pool:
+            if slot["path"] is not None:
+                slot["path"] = None
+                self._canvas.itemconfigure(slot["item"], state="hidden")
+        for slot in self._header_pool:
+            self._canvas.itemconfigure(slot["item"], state="hidden")
+        self._path_to_slot = {}
+        self._display_rows = []
+        self._display_row_tops = []
+        self._display_total_height = 0
+        width = max(self._canvas.winfo_width(), 1)
+        height = max(self._canvas.winfo_height(), 1)
+        self._canvas.configure(scrollregion=(0, 0, width, height))
+
+    def _hide_placeholder(self) -> None:
+        self._canvas.itemconfigure(self._empty_label_item, state="hidden")
+
+    def _update_scrollregion(self) -> None:
+        width = max(self._canvas.winfo_width(), 1)
+        height = max(self._display_total_height, 1)
+        self._canvas.configure(scrollregion=(0, 0, width, height))
+
+    def _render_visible_rows(self) -> None:
+        """Cœur de la virtualisation : détermine, à partir de la position
+        de défilement actuelle, quelles lignes du modèle (_display_rows)
+        doivent être visibles, puis affecte chacune à un emplacement libre
+        du bassin de lignes (_row_pool/_header_pool) — sans jamais créer
+        de nouveau widget en fonctionnement normal. Appelé à chaque
+        défilement, redimensionnement, ou changement de contenu."""
+        if not self._display_rows:
+            return
+
+        top_frac, bottom_frac = self._canvas.yview()
+        visible_top = top_frac * self._display_total_height - RENDER_BUFFER_PX
+        visible_bottom = bottom_frac * self._display_total_height + RENDER_BUFFER_PX
+
+        first_idx = max(bisect.bisect_right(self._display_row_tops, visible_top) - 1, 0)
+        last_idx = min(bisect.bisect_left(self._display_row_tops, visible_bottom), len(self._display_rows) - 1)
+        if last_idx < first_idx:
+            last_idx = first_idx
+
+        needed = self._display_rows[first_idx:last_idx + 1]
+        needed_tops = self._display_row_tops[first_idx:last_idx + 1]
+
+        n_headers_needed = sum(1 for spec in needed if spec[0] == "header")
+        n_photos_needed = len(needed) - n_headers_needed
+        self._ensure_pool_size(self._row_pool, self._create_row_slot, n_photos_needed)
+        self._ensure_pool_size(self._header_pool, self._create_header_slot, n_headers_needed)
+
+        width = max(self._canvas.winfo_width(), 1)
+        photo_cursor = 0
+        header_cursor = 0
+        used_row_slots: set[int] = set()
+        used_header_slots: set[int] = set()
+        new_path_to_slot: dict[Path, dict] = {}
+
+        for spec, top in zip(needed, needed_tops):
+            if spec[0] == "header":
+                slot = self._header_pool[header_cursor]
+                header_cursor += 1
+                self._populate_header_slot(slot, spec[1], spec[2])
+                self._canvas.coords(slot["item"], 0, top)
+                self._canvas.itemconfigure(slot["item"], state="normal", width=width)
+                used_header_slots.add(id(slot))
+            else:
+                slot = self._row_pool[photo_cursor]
+                photo_cursor += 1
+                path = spec[1]
+                self._populate_row_slot(slot, path)
+                self._canvas.coords(slot["item"], 0, top)
+                self._canvas.itemconfigure(slot["item"], state="normal", width=width)
+                used_row_slots.add(id(slot))
+                new_path_to_slot[path] = slot
+
+        for slot in self._row_pool:
+            if id(slot) not in used_row_slots and slot["path"] is not None:
+                slot["path"] = None
+                self._canvas.itemconfigure(slot["item"], state="hidden")
+        for slot in self._header_pool:
+            if id(slot) not in used_header_slots:
+                self._canvas.itemconfigure(slot["item"], state="hidden")
+
+        self._path_to_slot = new_path_to_slot
 
     def _add_thumbnail(
         self, path: Path, capture_dt: Optional[datetime], thumb_image: Optional[ImageTk.PhotoImage]
     ) -> None:
-        if path in self._selected_vars:
+        if path in self._selected:
             return
         self._capture_dt_cache[path] = capture_dt
-
-        var = tk.IntVar(value=0)
-        var.trace_add("write", lambda *_a, p=path: self._on_selection_changed(p))
-
-        cell = self._build_list_row(path, var, thumb_image)
-
-        self._selected_vars[path] = var
-        self._cells[path] = cell
+        if thumb_image is not None:
+            self._thumbnail_refs[path] = thumb_image
+        self._selected[path] = False
         self._ordered_paths.append(path)
 
-    def _on_selection_changed(self, path: Path) -> None:
-        cell = self._cells.get(path)
-        if cell is not None:
-            selected = bool(self._selected_vars[path].get())
-            try:
-                cell.configure(style="RowSelected.TFrame" if selected else "Row.TFrame")
-            except tk.TclError:
-                pass
-        self._update_selection_count()
-
-    def _build_list_row(self, path: Path, var: tk.IntVar, thumb: Optional[ImageTk.PhotoImage]) -> ttk.Frame:
-        row = ttk.Frame(self._grid_frame, padding=6, style="Row.TFrame")
-        draggable_widgets: list[tk.Widget] = [row]
-        checkbox = ttk.Checkbutton(row, variable=var)
-        checkbox.pack(side="left")
-        scrollable_widgets: list[tk.Widget] = [row, checkbox]
-
-        if thumb is not None:
-            self._thumbnail_refs[path] = thumb
-            image_container = tk.Frame(row, background=theme.current_palette().paper)
-            image_container.pack(side="left", padx=6)
-            image_label = ttk.Label(image_container, image=thumb)
-            image_label.pack()
-            image_label.bind("<Double-Button-1>", lambda e, p=path: ImageViewerWindow(self.root, p))
-            zoom_btn = self._make_zoom_button(image_container, path)
-            zoom_btn.place(relx=1.0, rely=0.0, anchor="ne")
-            # (L'aperçu agrandi au survol n'est plus proposé ici : avec
-            # beaucoup de photos, le lier sur chaque ligne alourdissait la
-            # liste. Il reste disponible dans la fenêtre de session, là où
-            # on ajoute les tags avant de valider.)
-            draggable_widgets.extend([image_container, image_label])
-            scrollable_widgets.extend([image_container, image_label, zoom_btn])
-        else:
-            image_label = ttk.Label(row, text="(illisible)", width=10, anchor="center")
-            image_label.pack(side="left", padx=6)
-            draggable_widgets.append(image_label)
-            scrollable_widgets.append(image_label)
-
-        name_label = ttk.Label(row, text=path.name, width=32, anchor="w", style="Mono.TLabel")
-        name_label.pack(side="left", padx=6)
-        draggable_widgets.append(name_label)
-        scrollable_widgets.append(name_label)
-
-        date_label = tk.Label(
-            row, text=self._format_capture_dt(path), font=theme.FONT_SMALL,
-            foreground=theme.current_palette().muted, background=theme.current_palette().paper,
-        )
-        date_label.pack(side="left", padx=6)
-        draggable_widgets.append(date_label)
-        scrollable_widgets.append(date_label)
-        self._bind_hover_highlight(date_label, row, image_label, name_label)
-
-        # Le glisser-déposer doit fonctionner depuis n'importe quel point de
-        # la ligne (vignette, nom, date...), pas seulement le fond de la
-        # ligne : chaque sous-widget est une fenêtre distincte qui ne reçoit
-        # pas automatiquement les événements liés sur son parent.
-        for widget in draggable_widgets:
-            widget.bind("<ButtonPress-1>", self._on_drag_start)
-            widget.bind("<B1-Motion>", self._on_drag_motion)
-            widget.bind("<ButtonRelease-1>", self._on_drag_end)
-        # Idem pour le défilement à la molette/au trackpad : un
-        # <MouseWheel> n'est reçu que par le widget précis sous le
-        # pointeur, jamais par ses parents. Sans cela, le défilement ne
-        # marchait que dans les rares interstices vides entre les lignes —
-        # ce qui, avec des lignes qui remplissent toute la largeur, donnait
-        # l'impression que le trackpad ne faisait presque jamais rien.
-        self._bind_scroll(*scrollable_widgets)
-        return row
-
-    def _bind_scroll(self, *widgets: tk.Widget) -> None:
-        for widget in widgets:
-            widget.bind("<MouseWheel>", self._on_mousewheel, add="+")
-            widget.bind("<Button-4>", lambda _e: self._canvas.yview_scroll(-1, "units"), add="+")
-            widget.bind("<Button-5>", lambda _e: self._canvas.yview_scroll(1, "units"), add="+")
-
     def _remove_thumbnail(self, path: Path) -> None:
-        cell = self._cells.pop(path, None)
-        if cell is not None:
-            cell.destroy()
-        self._selected_vars.pop(path, None)
+        self._selected.pop(path, None)
         self._thumbnail_refs.pop(path, None)
         self._capture_dt_cache.pop(path, None)
+        self._path_to_slot.pop(path, None)
+        self._arrival_seq.pop(path, None)
         if path in self._ordered_paths:
             self._ordered_paths.remove(path)
 
@@ -777,44 +1058,25 @@ class App:
             groups.append((current_key if current_key is not sentinel else None, current_list))
         return groups
 
-    def _make_day_header(self, day_key: Optional[date], count: int) -> ttk.Frame:
-        palette = theme.current_palette()
-        label = _format_day_label(day_key) if day_key is not None else "Date inconnue"
-        row = ttk.Frame(self._grid_frame)
-        day_label = ttk.Label(row, text=label, style="DayHeader.TLabel")
-        day_label.pack(side="left")
-        count_label = ttk.Label(row, text=f"  ·  {count} photo(s)", style="DayCount.TLabel")
-        count_label.pack(side="left")
-        sep = tk.Frame(row, height=1, background=palette.line)
-        sep.pack(side="left", fill="x", expand=True, padx=(10, 0))
-        self._bind_scroll(row, day_label, count_label, sep)
-        return row
-
     def _relayout(self) -> None:
         self._search_after_id = None
-        for header in self._day_header_widgets:
-            header.destroy()
-        self._day_header_widgets = []
-
-        for path in self._ordered_paths:
-            self._cells[path].grid_remove()
-
         visible = self._filtered_paths()
 
         if not self._ordered_paths:
-            self._empty_label.grid(row=0, column=0)
+            self._show_placeholder(
+                "Cliquez sur « 🔄 Actualiser » pour charger les photos du\n"
+                "dossier entrant surveillé :\n"
+                f"{self.config.incoming_folder}"
+            )
             self._update_selection_count()
             return
-        self._empty_label.grid_remove()
 
         if not visible:
-            placeholder = ttk.Label(
-                self._grid_frame, text="Aucune photo ne correspond à la recherche.", style="Muted.TLabel", padding=20
-            )
-            placeholder.grid(row=0, column=0)
-            self._day_header_widgets.append(placeholder)
+            self._show_placeholder("Aucune photo ne correspond à la recherche.")
             self._update_selection_count()
             return
+
+        self._hide_placeholder()
 
         if self._sort_key == "date":
             visible = sorted(visible, key=self._date_sort_key)
@@ -823,24 +1085,35 @@ class App:
             visible = sorted(visible, key=lambda p: p.name.lower())
             groups = [(None, visible)]
         else:
+            visible = sorted(visible, key=lambda p: self._arrival_seq.get(p, 0))
             groups = [(None, visible)]
 
-        row = 0
-        for day_key, day_paths in groups:
-            if self._sort_key == "date":
-                header = self._make_day_header(day_key, len(day_paths))
-                header.grid(row=row, column=0, sticky="ew", pady=(12 if row else 2, 6))
-                self._day_header_widgets.append(header)
-                row += 1
-            for path in day_paths:
-                self._cells[path].grid(row=row, column=0, sticky="ew", pady=1)
-                row += 1
+        display_rows: list[tuple] = []
+        if self._sort_key == "date":
+            for day_key, day_paths in groups:
+                display_rows.append(("header", day_key, len(day_paths)))
+                display_rows.extend(("photo", p) for p in day_paths)
+        else:
+            for _day_key, day_paths in groups:
+                display_rows.extend(("photo", p) for p in day_paths)
 
+        tops: list[int] = []
+        y = 0
+        for spec in display_rows:
+            tops.append(y)
+            y += self._header_height if spec[0] == "header" else self._row_height
+
+        self._display_rows = display_rows
+        self._display_row_tops = tops
+        self._display_total_height = y
+
+        self._update_scrollregion()
+        self._render_visible_rows()
         self._update_selection_count()
 
     def _update_selection_count(self) -> None:
         total = len(self._ordered_paths)
-        count = sum(1 for var in self._selected_vars.values() if var.get())
+        count = sum(1 for selected in self._selected.values() if selected)
         refresh_txt = f" · actualisé à {self._last_refresh:%H:%M:%S}" if self._last_refresh else ""
         self._selection_label.config(
             text=f"{total} photo(s) au total · {count} sélectionnée(s){refresh_txt}"
@@ -856,7 +1129,7 @@ class App:
                 "Session en cours", "Terminez d'abord la fenêtre de session déjà ouverte.", parent=self.root
             )
             return
-        selected = [p for p in self._filtered_paths() if self._selected_vars[p].get()]
+        selected = [p for p in self._filtered_paths() if self._selected.get(p, False)]
         if not selected:
             messagebox.showinfo(
                 "Aucune sélection", "Cochez au moins une photo avant de créer une session.", parent=self.root
@@ -874,9 +1147,10 @@ class App:
         # session, jugée non pertinente) n'a été ni déplacée ni supprimée :
         # elle reste dans la liste principale, simplement décochée.
         for photo in removed_photos or []:
-            var = self._selected_vars.get(photo.path)
-            if var is not None:
-                var.set(0)
+            if photo.path in self._selected:
+                self._selected[photo.path] = False
+        if removed_photos:
+            self._resync_visible_selection()
 
         if action in ("validated", "unidentified"):
             for photo in session.photos:

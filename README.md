@@ -53,6 +53,12 @@ Clés de `config.json` :
 | `tags_file`              | Chemin du fichier de tags prédéfinis                                   |
 | `log_file` / `log_level` | Journalisation locale (fichier tournant, 5 x 5 Mo)                    |
 
+Un dossier `vignettes_cache/` est aussi créé automatiquement à côté de
+`log_file` : il contient les vignettes déjà décodées, pour accélérer les
+rafraîchissements et démarrages suivants. Purement un cache de
+performance — sans conséquence de le supprimer, il se reconstruit tout
+seul.
+
 **Important : `ipp_regex` par défaut.** Le format réel du contenu encodé
 dans le code-barre de l'étiquette n'était pas connu au moment du
 développement. La valeur par défaut `^(\d+)$` suppose que le code-barre ne
@@ -78,17 +84,27 @@ dossier partagé dans l'explorateur de fichiers du système.
 ### Interface
 
 - **Liste des photos** : présentation plate (sans effet de carte/relief),
-  regroupée automatiquement par jour.
+  regroupée automatiquement par jour. La liste est « virtualisée » : quel
+  que soit le nombre de photos accumulées dans le dossier entrant (de
+  quelques-unes à plusieurs milliers), seule une petite quantité fixe de
+  lignes est réellement construite à l'écran — juste de quoi couvrir la
+  zone visible, plus une marge. Faire défiler la liste change simplement
+  quelle photo chaque ligne affiche, au lieu de créer/détruire des
+  éléments d'affichage à chaque photo : le chargement et le défilement
+  restent rapides indépendamment du nombre total de photos.
 - **Bouton Actualiser** : scanne le dossier entrant et charge les nouvelles
-  vignettes une par une (barre de progression), chacune décodée dans un
-  thread de travail séparé du reste de l'interface. Une photo anormalement
-  longue à décoder (fichier énorme, corrompu...) est ainsi automatiquement
-  laissée de côté après quelques secondes au lieu de bloquer indéfiniment
-  le chargement des suivantes — elle reste listée (sans vignette) plutôt
-  que d'être cachée. Un fichier tout juste synchronisé peut avoir besoin
-  d'être revu une seconde fois pour être jugé stable (transfert terminé) :
-  une seule relance automatique et bornée s'en charge, jamais de scan
-  continu en arrière-plan.
+  vignettes plusieurs à la fois (barre de progression), chacune décodée
+  dans son propre thread de travail, séparé du reste de l'interface.
+  Une photo anormalement longue à décoder (fichier énorme, corrompu...)
+  est ainsi automatiquement laissée de côté après quelques secondes au
+  lieu de bloquer indéfiniment le chargement des suivantes — elle reste
+  listée (sans vignette) plutôt que d'être cachée. Les vignettes déjà
+  décodées sont mises en cache sur le disque (à côté du fichier de log) :
+  un rafraîchissement ou un redémarrage répété sur un dossier qui n'a pas
+  beaucoup changé devient quasi instantané. Un fichier tout juste
+  synchronisé peut avoir besoin d'être revu une seconde fois pour être
+  jugé stable (transfert terminé) : une seule relance automatique et
+  bornée s'en charge, jamais de scan continu en arrière-plan.
 - **Recherche et tri** : une barre de recherche filtre par nom de fichier ;
   un menu déroulant trie par date de prise de vue (regroupement automatique
   par jour), nom de fichier ou ordre d'arrivée.
