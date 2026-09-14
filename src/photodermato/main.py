@@ -20,6 +20,7 @@ from PIL import Image, ImageOps, ImageTk
 from . import exif_utils, os_utils
 from .config import load_config
 from .gui import theme
+from .gui.add_to_existing_window import AddToExistingWindow
 from .gui.confirmation_window import ConfirmationWindow
 from .gui.image_viewer import ImageViewerWindow
 from .gui.widgets import ToastNotification, Tooltip
@@ -31,7 +32,6 @@ logger = logging.getLogger(__name__)
 
 THUMBNAIL_SIZE = (56, 56)
 DRAG_THRESHOLD_PX = 3
-SEARCH_DEBOUNCE_MS = 150
 BURST_GAP_MINUTES = 5
 # Délai maximal accordé au décodage d'une photo (vignette + date EXIF)
 # avant de l'abandonner et de passer à la suivante : certains fichiers
@@ -187,8 +187,12 @@ class App:
         self._drag_start: Optional[tuple[float, float]] = None
         self._drag_active = False
         self._sort_key = "date"
+        # Index de la prochaine rafale à proposer (voir _find_one_burst) :
+        # chaque clic remplace la sélection précédente au lieu de s'y
+        # ajouter, et fait avancer ce curseur pour proposer une rafale
+        # différente au clic suivant.
+        self._burst_cursor = 0
         self._last_refresh: Optional[datetime] = None
-        self._search_after_id: Optional[str] = None
         self._pending_new_paths: list[Path] = []
         self._thumbnail_batch_after_id: Optional[str] = None
         self._load_progress_total = 0
@@ -295,22 +299,6 @@ class App:
         self._refresh_btn.pack(side="left", padx=(8, 0))
         Tooltip(self._refresh_btn, "Vérifier le dossier entrant et charger les nouvelles photos")
 
-        self._search_var = tk.StringVar()
-        self._search_var.trace_add("write", lambda *_a: self._schedule_relayout())
-        search_frame = ttk.Frame(toolbar)
-        search_frame.pack(side="left", fill="x", expand=True, padx=(14, 0))
-        ttk.Label(search_frame, text="🔎", style="MutedSurface.TLabel").pack(side="left", padx=(0, 4))
-        search_entry = ttk.Entry(search_frame, textvariable=self._search_var)
-        search_entry.pack(side="left", fill="x", expand=True)
-        Tooltip(search_entry, "Filtrer par nom de fichier")
-
-        def _focus_search(_e: tk.Event) -> str:
-            search_entry.focus_set()
-            return "break"
-
-        self.root.bind("<Control-f>", _focus_search)
-        self.root.bind("<Command-f>", _focus_search)
-
         self._sort_var = tk.StringVar(value=_SORT_OPTIONS[0])
         sort_combo = ttk.Combobox(
             toolbar, textvariable=self._sort_var, values=_SORT_OPTIONS, state="readonly", width=20
@@ -338,17 +326,6 @@ class App:
         ttk.Label(quick, text=" · ", style="Muted.TLabel").pack(side="left")
         ttk.Button(quick, text="Inverser", style="Link.TButton", command=self._invert_selection_visible).pack(
             side="left"
-        )
-        ttk.Label(quick, text=" · ", style="Muted.TLabel").pack(side="left")
-        burst_btn = ttk.Button(
-            quick, text=f"🔗 Trouver une rafale (±{BURST_GAP_MINUTES} min)", style="Link.TButton",
-            command=self._find_one_burst,
-        )
-        burst_btn.pack(side="left")
-        Tooltip(
-            burst_btn,
-            "Cherche et coche un groupe de photos prises à moins de\n"
-            f"{BURST_GAP_MINUTES} minutes d'intervalle (calculé seulement au clic).",
         )
         ttk.Label(quick, text=" · ", style="Muted.TLabel").pack(side="left")
         delete_btn = ttk.Button(
@@ -389,19 +366,31 @@ class App:
         self._canvas.bind("<B1-Motion>", self._on_drag_motion)
         self._canvas.bind("<ButtonRelease-1>", self._on_drag_end)
 
-        # Défilement à la molette/au trackpad, où que le pointeur se
-        # trouve dans la fenêtre principale (une seule liaison globale,
-        # plutôt qu'une par ligne/sous-élément — moins coûteux à construire
-        # et fonctionne partout, y compris au-dessus de la barre d'outils).
-        # Filtré pour ne jamais agir si le pointeur est au-dessus d'une
-        # autre fenêtre (session, aperçu photo), qui gère son propre
-        # défilement.
+        # Défilement à la molette/au trackpad : lié directement sur le
+        # canevas et (voir _bind_scroll_direct) sur chaque ligne/en-tête du
+        # bassin réutilisable, en plus d'une liaison globale de secours qui
+        # couvre le reste de la fenêtre (barre d'outils...). Deux liaisons
+        # redondantes sur les mêmes widgets ne posent pas de problème : la
+        # première à s'exécuter renvoie "break" et empêche l'autre de
+        # défiler une deuxième fois.
+        self._canvas.bind("<MouseWheel>", self._on_mousewheel_direct)
+        self._canvas.bind("<Button-4>", self._on_mousewheel_direct)
+        self._canvas.bind("<Button-5>", self._on_mousewheel_direct)
         self.root.bind_all("<MouseWheel>", self._on_global_mousewheel)
         self.root.bind_all("<Button-4>", self._on_global_mousewheel)
         self.root.bind_all("<Button-5>", self._on_global_mousewheel)
+        # Alternative fiable au trackpad, indépendante de tout événement de
+        # molette : flèches/Page haut-bas pour parcourir la liste au
+        # clavier, Origine/Fin pour aller directement au début/à la fin.
+        self.root.bind("<Down>", lambda _e: self._scroll_by_keyboard(1))
+        self.root.bind("<Up>", lambda _e: self._scroll_by_keyboard(-1))
+        self.root.bind("<Next>", lambda _e: self._scroll_by_keyboard(8))
+        self.root.bind("<Prior>", lambda _e: self._scroll_by_keyboard(-8))
+        self.root.bind("<Home>", lambda _e: self._canvas.yview_moveto(0.0))
+        self.root.bind("<End>", lambda _e: self._canvas.yview_moveto(1.0))
 
         # Étiquette affichée à la place de la liste quand il n'y a encore
-        # aucune photo, ou qu'aucune ne correspond à la recherche en cours.
+        # aucune photo.
         self._empty_label = ttk.Label(self._canvas, padding=30, justify="center", style="Muted.TLabel")
         self._empty_label_item = self._canvas.create_window(0, 0, window=self._empty_label, anchor="nw", state="hidden")
 
@@ -434,12 +423,37 @@ class App:
             command=self._create_session_from_selection,
         )
         self._create_session_btn.pack(side="right")
+
+        burst_btn = ttk.Button(
+            bottom, text=f"🔗 Trouver une rafale (±{BURST_GAP_MINUTES} min)", style="Link.TButton",
+            command=self._find_one_burst,
+        )
+        burst_btn.pack(side="right", padx=(0, 10))
+        Tooltip(
+            burst_btn,
+            "Cherche et coche un groupe de photos prises à moins de\n"
+            f"{BURST_GAP_MINUTES} minutes d'intervalle, à la place de la\n"
+            "sélection précédente (calculé seulement au clic).",
+        )
+
+        add_existing_btn = ttk.Button(
+            bottom, text="➕ Ajouter à un dossier existant", style="Link.TButton",
+            command=self._open_add_to_existing,
+        )
+        add_existing_btn.pack(side="right", padx=(0, 10))
+        Tooltip(
+            add_existing_btn,
+            "Ajoute les photos cochées à un dossier de session déjà\n"
+            "créé dans le dossier partagé (photo oubliée après coup).",
+        )
+
         # Présélectionné dès l'ouverture : la touche Entrée le déclenche
-        # directement, sans clic, pour enchaîner rapidement sélection →
-        # session. La liaison ci-dessous fonctionne aussi si le focus
-        # s'est déplacé ailleurs entre-temps (case à cocher, recherche...).
+        # directement, sans clic. Comportement contextuel (voir
+        # _on_return_pressed) : si rien n'est encore coché, Entrée cherche
+        # d'abord une rafale ; une fois une sélection en place, Entrée crée
+        # la session — pour enchaîner rafale puis session au clavier.
         self._create_session_btn.focus_set()
-        self.root.bind("<Return>", lambda _e: self._create_session_from_selection())
+        self.root.bind("<Return>", self._on_return_pressed)
 
     def _on_global_mousewheel(self, event: tk.Event) -> None:
         try:
@@ -455,6 +469,16 @@ class App:
             self._canvas.yview_scroll(-1 if event.num == 4 else 1, "units")
         else:
             self._canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+    def _scroll_by_keyboard(self, units: int) -> None:
+        # Alternative fiable au défilement à la molette/trackpad,
+        # indépendante de tout événement de molette (flèches Haut/Bas,
+        # Page précédente/suivante). Laisse le menu de tri gérer
+        # lui-même Haut/Bas quand il a le focus (pour changer le tri, pas
+        # faire défiler la liste en dessous).
+        if isinstance(self.root.focus_get(), ttk.Combobox):
+            return
+        self._canvas.yview_scroll(units, "units")
 
     def _on_canvas_yscroll(self, *args) -> None:
         self._scrollbar.set(*args)
@@ -477,13 +501,6 @@ class App:
             self._sort_key = _SORT_KEYS[_SORT_OPTIONS[new_index]]
             self._relayout()
         return "break"  # évite que le défilement global fasse aussi défiler la liste
-
-    def _schedule_relayout(self) -> None:
-        # Évite de recalculer toute la mise en page à chaque frappe pendant
-        # une saisie rapide dans la recherche.
-        if self._search_after_id is not None:
-            self.root.after_cancel(self._search_after_id)
-        self._search_after_id = self.root.after(SEARCH_DEBOUNCE_MS, self._relayout)
 
     # -- dossiers -------------------------------------------------------
     def _open_incoming_folder(self) -> None:
@@ -564,38 +581,42 @@ class App:
             return self._arrival_seq.get(path, 0)
         return self._date_sort_key(path)
 
-    def _find_one_burst(self) -> None:
-        """Cherche, seulement au clic, un groupe de photos rapprochées dans
-        le temps pas encore entièrement coché, et le sélectionne — en
-        commençant par celui qui apparaît le plus haut dans la liste telle
-        qu'affichée (pas forcément le plus ancien : avec le tri par défaut,
-        le plus récent est en haut). Un nouveau clic (une fois ce groupe
-        traité) en trouve un autre."""
-        clusters = sorted(
-            self._compute_time_clusters(),
-            key=lambda cluster: min(self._display_order_key(p) for p in cluster),
-        )
-        for cluster in clusters:
-            if len(cluster) < 2:
-                continue
-            if all(self._selected.get(p, False) for p in cluster):
-                continue  # déjà entièrement sélectionné : rafale déjà traitée
-            for path in cluster:
-                self._selected[path] = True
-            self._resync_visible_selection()
-            dt = self._capture_dt_cache[cluster[0]]
-            ToastNotification(
-                self.root,
-                f"Rafale sélectionnée : {len(cluster)} photos ({_format_day_label(dt.date())} {dt:%H:%M}).",
-                kind="good",
+    def _find_one_burst(self) -> bool:
+        """Sélectionne, seulement au clic, un groupe de photos rapprochées
+        dans le temps — en commençant par celui qui apparaît le plus haut
+        dans la liste telle qu'affichée (pas forcément le plus ancien :
+        avec le tri par défaut, le plus récent est en haut). Remplace la
+        sélection précédente plutôt que de s'y ajouter : chaque clic
+        montre une seule rafale à la fois, jamais un cumul. Un nouveau
+        clic fait avancer un curseur interne pour proposer la rafale
+        suivante (en boucle une fois toutes parcourues). Renvoie True si
+        une rafale a été trouvée et sélectionnée."""
+        clusters = [c for c in self._compute_time_clusters() if len(c) >= 2]
+        clusters.sort(key=lambda cluster: min(self._display_order_key(p) for p in cluster))
+        if not clusters:
+            self._burst_cursor = 0
+            messagebox.showinfo(
+                "Aucune rafale trouvée",
+                f"Aucun groupe de {BURST_GAP_MINUTES} minutes ou moins n'a été trouvé parmi les "
+                "photos affichées.",
+                parent=self.root,
             )
-            return
-        messagebox.showinfo(
-            "Aucune rafale trouvée",
-            f"Aucun groupe de {BURST_GAP_MINUTES} minutes ou moins n'a été trouvé parmi les photos "
-            "affichées et pas encore entièrement cochées.",
-            parent=self.root,
+            return False
+
+        cluster = clusters[self._burst_cursor % len(clusters)]
+        self._burst_cursor += 1
+        for path in list(self._selected.keys()):
+            self._selected[path] = False
+        for path in cluster:
+            self._selected[path] = True
+        self._resync_visible_selection()
+        dt = self._capture_dt_cache[cluster[0]]
+        ToastNotification(
+            self.root,
+            f"Rafale sélectionnée : {len(cluster)} photos ({_format_day_label(dt.date())} {dt:%H:%M}).",
+            kind="good",
         )
+        return True
 
     def _delete_selected_photos(self) -> None:
         """Efface définitivement du disque les photos actuellement
@@ -1001,6 +1022,15 @@ class App:
             widget.bind("<ButtonPress-1>", self._on_drag_start)
             widget.bind("<B1-Motion>", self._on_drag_motion)
             widget.bind("<ButtonRelease-1>", self._on_drag_end)
+        # Défilement lié explicitement sur chaque widget de la ligne, en
+        # plus de la liaison globale (voir _on_global_mousewheel) : sur
+        # certaines configurations (trackpad macOS notamment), un
+        # événement <MouseWheel> délivré à un widget profondément imbriqué
+        # ne remonte pas de façon fiable jusqu'au bindtag "all" — le lier
+        # directement ici, sur un bassin de taille fixe (pas un par
+        # photo), ne coûte rien et garantit que le défilement marche
+        # partout sur la ligne, pas seulement dans les interstices vides.
+        self._bind_scroll_direct(row, checkbox, image_container, image_label, zoom_btn, name_label, date_label)
 
         slot["item"] = self._canvas.create_window(0, 0, window=row, anchor="nw", state="hidden")
         return slot
@@ -1035,8 +1065,22 @@ class App:
         count_label.pack(side="left")
         sep = tk.Frame(row, height=1, background=palette.line)
         sep.pack(side="left", fill="x", expand=True, padx=(10, 0))
+        self._bind_scroll_direct(row, day_label, count_label, sep)
         item = self._canvas.create_window(0, 0, window=row, anchor="nw", state="hidden")
         return {"frame": row, "day_label": day_label, "count_label": count_label, "sep": sep, "item": item}
+
+    def _bind_scroll_direct(self, *widgets: tk.Widget) -> None:
+        for widget in widgets:
+            widget.bind("<MouseWheel>", self._on_mousewheel_direct)
+            widget.bind("<Button-4>", self._on_mousewheel_direct)
+            widget.bind("<Button-5>", self._on_mousewheel_direct)
+
+    def _on_mousewheel_direct(self, event: tk.Event) -> str:
+        if getattr(event, "num", None) in (4, 5):
+            self._canvas.yview_scroll(-1 if event.num == 4 else 1, "units")
+        else:
+            self._canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+        return "break"  # empêche le gestionnaire global de faire défiler une deuxième fois
 
     def _populate_header_slot(self, slot: dict, day_key: Optional[date], count: int) -> None:
         label = _format_day_label(day_key) if day_key is not None else "Date inconnue"
@@ -1154,12 +1198,13 @@ class App:
         if path in self._ordered_paths:
             self._ordered_paths.remove(path)
 
-    # -- tri / filtrage / regroupement ------------------------------------
+    # -- tri / regroupement -------------------------------------------------
     def _filtered_paths(self) -> list[Path]:
-        query = self._search_var.get().strip().lower()
-        if not query:
-            return list(self._ordered_paths)
-        return [p for p in self._ordered_paths if query in p.name.lower()]
+        # Conservée (sous ce nom) même sans barre de recherche : décrit
+        # "l'ensemble des photos actuellement affichées", que d'autres
+        # méthodes (tri, rafale, sélection rapide...) utilisent sans avoir
+        # à se soucier d'un éventuel filtre.
+        return list(self._ordered_paths)
 
     def _date_sort_key(self, path: Path):
         dt = self._capture_dt_cache.get(path)
@@ -1187,20 +1232,15 @@ class App:
         return groups
 
     def _relayout(self) -> None:
-        self._search_after_id = None
+        self._burst_cursor = 0  # le contenu affiché change : on repart de la première rafale
         visible = self._filtered_paths()
 
-        if not self._ordered_paths:
+        if not visible:
             self._show_placeholder(
                 "Cliquez sur « 🔄 Actualiser » pour charger les photos du\n"
                 "dossier entrant surveillé :\n"
                 f"{self.config.incoming_folder}"
             )
-            self._update_selection_count()
-            return
-
-        if not visible:
-            self._show_placeholder("Aucune photo ne correspond à la recherche.")
             self._update_selection_count()
             return
 
@@ -1251,6 +1291,35 @@ class App:
         )
 
     # -- création de session ----------------------------------------------
+    def _on_return_pressed(self, _event: Optional[tk.Event] = None) -> None:
+        """Entrée est contextuelle : si rien n'est encore coché, cherche
+        d'abord une rafale (comme un clic sur « Trouver une rafale ») ;
+        une fois une sélection en place (par la rafale ou manuellement),
+        Entrée crée la session. Permet d'enchaîner rafale → session sans
+        toucher la souris : Entrée, Entrée, Entrée..."""
+        if any(self._selected.values()):
+            self._create_session_from_selection()
+        else:
+            self._find_one_burst()
+
+    def _open_add_to_existing(self) -> None:
+        selected = [p for p in self._filtered_paths() if self._selected.get(p, False)]
+        if not selected:
+            messagebox.showinfo(
+                "Aucune sélection", "Cochez au moins une photo à ajouter.", parent=self.root
+            )
+            return
+        AddToExistingWindow(
+            self.root, self.config.shared_folder, selected,
+            on_done=lambda dest, photos=selected: self._on_added_to_existing(photos, dest),
+        )
+
+    def _on_added_to_existing(self, photos: list[Path], dest_dir: Path) -> None:
+        for photo in photos:
+            self._remove_thumbnail(photo)
+        self._relayout()
+        ToastNotification(self.root, f"{len(photos)} photo(s) ajoutée(s) à « {dest_dir.name} ».", kind="good")
+
     def _create_session_from_selection(self) -> None:
         if self._current_dialog is not None:
             messagebox.showinfo(

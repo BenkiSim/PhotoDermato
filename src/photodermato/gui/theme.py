@@ -85,11 +85,15 @@ def init_fonts(root: tk.Misc) -> None:
     """À appeler une seule fois, juste après la création de la fenêtre
     racine (les objets Font ont besoin d'un interpréteur Tk existant)."""
     global FONT_BODY, FONT_BODY_BOLD, FONT_HEADING, FONT_MONO, FONT_SMALL
-    FONT_BODY = tkfont.Font(root=root, family="TkDefaultFont", size=10)
-    FONT_BODY_BOLD = tkfont.Font(root=root, family="TkDefaultFont", size=10, weight="bold")
-    FONT_HEADING = tkfont.Font(root=root, family="TkDefaultFont", size=15, weight="bold")
+    FONT_BODY = tkfont.Font(root=root, family="Times New Roman", size=11)
+    FONT_BODY_BOLD = tkfont.Font(root=root, family="Times New Roman", size=11, weight="bold")
+    FONT_HEADING = tkfont.Font(root=root, family="Times New Roman", size=16, weight="bold")
+    # Reste en monospace (Courier New) : utilisée pour les noms de fichier
+    # et l'IPP, où l'alignement des caractères facilite la lecture — Times
+    # New Roman n'étant pas une police à chasse fixe, l'utiliser ici
+    # nuirait à la lisibilité plutôt que d'aider.
     FONT_MONO = tkfont.Font(root=root, family="Courier New", size=10)
-    FONT_SMALL = tkfont.Font(root=root, family="TkDefaultFont", size=9)
+    FONT_SMALL = tkfont.Font(root=root, family="Times New Roman", size=10)
 
 
 def current_palette() -> Palette:

@@ -105,31 +105,43 @@ dossier partagé dans l'explorateur de fichiers du système.
   synchronisé peut avoir besoin d'être revu une seconde fois pour être
   jugé stable (transfert terminé) : une seule relance automatique et
   bornée s'en charge, jamais de scan continu en arrière-plan.
-- **Recherche et tri** : une barre de recherche filtre par nom de fichier ;
-  un menu déroulant trie par date de prise de vue (regroupement automatique
-  par jour), nom de fichier ou ordre d'arrivée — la molette/le trackpad
-  change directement le tri quand le menu est survolé, sans avoir besoin
-  de l'ouvrir.
+- **Tri** : un menu déroulant trie par date de prise de vue (regroupement
+  automatique par jour, le plus récent en premier), nom de fichier ou
+  ordre d'arrivée — la molette/le trackpad change directement le tri
+  quand le menu est survolé, sans avoir besoin de l'ouvrir. (Pas de barre
+  de recherche : retirée, elle ne servait pas.)
 - **Sélection rapide** : boutons « Tout sélectionner », « Aucune »,
   « Inverser », un clic sur une photo (dé)sélectionne juste celle-ci (un
-  second clic l'annule), le glisser-déposer pour plusieurs à la fois, et
-  **« Trouver une rafale »** : au clic (jamais en continu), cherche et
-  coche le groupe de photos prises à moins de 5 minutes d'intervalle qui
-  apparaît en premier dans la liste telle qu'affichée (pas nécessairement
-  le plus ancien) et pas encore entièrement sélectionné ; cliquer à
-  nouveau en trouve un autre.
-- **Supprimer définitivement** : pour les photos inutiles (doublons,
+  second clic l'annule), et le glisser-déposer pour plusieurs à la fois.
+- **« 🔗 Trouver une rafale »** (à côté du bouton « Créer une session »,
+  en bas) : au clic (jamais en continu), sélectionne — à la place de la
+  sélection précédente, jamais en s'y ajoutant — le groupe de photos
+  prises à moins de 5 minutes d'intervalle qui apparaît en premier dans
+  la liste telle qu'affichée (pas nécessairement le plus ancien : avec le
+  tri par défaut, c'est le plus récent, en haut). Cliquer à nouveau
+  propose la rafale suivante, en boucle.
+- **« 🗑 Supprimer définitivement »** : pour les photos inutiles (doublons,
   ratées...) qu'il ne sert à rien de garder jusqu'au tri — efface du
   disque les photos cochées, après confirmation (irréversible). À ne pas
   confondre avec le bouton « ✕ » de la fenêtre de session, qui lui ne fait
   que retirer une photo d'une session en cours, sans rien supprimer.
-- **Défilement au trackpad/molette** dans la liste et dans le bandeau de
-  photos de la fenêtre de session : fonctionne où que le pointeur se
-  trouve sur une ligne ou une vignette (image, nom, date, boutons...), pas
-  seulement dans les espaces vides entre elles.
+- **« ➕ Ajouter à un dossier existant »** : ajoute les photos cochées à un
+  dossier de session déjà créé dans le dossier partagé, sans repasser par
+  une nouvelle session complète (IPP, tags...) — pour une photo oubliée
+  après coup. Le dossier le plus récemment créé/modifié est proposé en
+  premier (et présélectionné), une barre de recherche permet d'en choisir
+  un autre.
+- **Défilement** : à la molette/au trackpad, où que le pointeur se trouve
+  dans la liste (photo, texte, boutons...), pas seulement dans les
+  espaces vides entre les lignes ; et au clavier (flèches Haut/Bas, Page
+  précédente/suivante, Origine/Fin) comme alternative fiable, indépendante
+  de la molette.
 - Le bouton « Créer une session avec la sélection » est présélectionné dès
-  l'ouverture de l'application : la touche Entrée le déclenche directement,
-  sans clic.
+  l'ouverture de l'application, et la touche Entrée est contextuelle :
+  si rien n'est encore coché, elle cherche d'abord une rafale (comme
+  « Trouver une rafale ») ; une fois une sélection en place, elle crée la
+  session. Enchaîne ainsi rafale → session au clavier, sans toucher la
+  souris (Entrée, Entrée...).
 - **Fenêtre de session** : indicateur d'avancement (photos → patient/date →
   tags → confirmation), un aperçu agrandi au survol (sans clic) de chaque
   vignette pour vérifier son contenu, un bouton « ✕ » pour retirer une
