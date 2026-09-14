@@ -3,7 +3,10 @@ from __future__ import annotations
 import argparse
 import logging
 import multiprocessing
+import queue
 import sys
+import threading
+import time
 import tkinter as tk
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -28,7 +31,13 @@ THUMBNAIL_SIZE = (56, 56)
 DRAG_THRESHOLD_PX = 3
 SEARCH_DEBOUNCE_MS = 150
 BURST_GAP_MINUTES = 5
-THUMBNAIL_BATCH_SIZE = 25
+# Délai maximal accordé au décodage d'une photo (vignette + date EXIF)
+# avant de l'abandonner et de passer à la suivante : certains fichiers
+# (énormes, corrompus, ou avec des métadonnées EXIF malformées pouvant
+# provoquer une boucle dans certaines versions de Pillow) peuvent bloquer
+# indéfiniment un décodage classique. Voir _decode_photo_worker.
+THUMBNAIL_DECODE_TIMEOUT_SECONDS = 6
+THUMBNAIL_POLL_MS = 30
 _MONTHS_FR = [
     "janvier", "février", "mars", "avril", "mai", "juin",
     "juillet", "août", "septembre", "octobre", "novembre", "décembre",
@@ -44,6 +53,36 @@ def _format_day_label(day: date) -> str:
     if day == today - timedelta(days=1):
         return "Hier"
     return f"{day.day} {_MONTHS_FR[day.month - 1]} {day.year}"
+
+
+def _decode_photo_worker(
+    path: Path, size: tuple[int, int], result_queue: "queue.Queue"
+) -> None:
+    """Exécuté dans un thread de travail séparé, jamais dans le thread
+    principal (celui de Tk) : décode la vignette et lit la date de prise
+    de vue EXIF d'une photo. Isole ainsi une photo anormalement longue à
+    traiter (fichier énorme, corrompu, ou métadonnées EXIF malformées
+    pouvant provoquer une boucle dans certaines versions de Pillow) du
+    reste de l'application, qui ne se fige plus jamais en l'attendant —
+    voir App._process_thumbnail_batch, qui abandonne l'attente après
+    THUMBNAIL_DECODE_TIMEOUT_SECONDS et passe à la photo suivante sans
+    bloquer le chargement des autres."""
+    thumb_image: Optional[Image.Image] = None
+    error: Optional[str] = None
+    try:
+        with Image.open(path) as img:
+            # Décodage direct à taille réduite (bien plus rapide qu'un
+            # décodage plein format suivi d'un redimensionnement) :
+            # important pour rester fluide avec beaucoup de photos de
+            # smartphone haute résolution dans le dossier entrant.
+            img.draft("RGB", size)
+            img = ImageOps.exif_transpose(img)
+            img.thumbnail(size)
+            thumb_image = img.copy()  # indépendante du fichier, transmissible entre threads
+    except Exception as exc:
+        error = str(exc)
+    capture_dt = exif_utils.get_capture_datetime(path)
+    result_queue.put((thumb_image, capture_dt, error))
 
 
 class App:
@@ -78,6 +117,16 @@ class App:
         self._load_progress_done = 0
         self._loading = False
         self._retry_count = 0
+        # Décodage de la photo en cours de chargement : effectué dans un
+        # thread de travail séparé (voir _decode_photo_worker), jamais
+        # dans le thread principal, pour qu'une photo anormalement longue
+        # à traiter ne fige jamais l'interface. `_pending_thread` est
+        # "daemon" : même abandonné (timeout dépassé), il ne peut jamais
+        # empêcher l'application de se fermer.
+        self._pending_thread: Optional[threading.Thread] = None
+        self._pending_result_queue: Optional["queue.Queue"] = None
+        self._pending_thumbnail_path: Optional[Path] = None
+        self._pending_deadline = 0.0
 
         self.root = tk.Tk()
         # Filet de sécurité : par défaut, une erreur survenant pendant un
@@ -474,29 +523,78 @@ class App:
                 self._end_loading()
 
     def _process_thumbnail_batch(self) -> None:
-        """Ajoute les nouvelles vignettes par petits lots plutôt que toutes
-        d'un coup : avec un gros import (des centaines de photos), décoder
-        chaque vignette bloque un peu le fil d'exécution Tkinter — étaler le
-        travail sur plusieurs passages de la boucle d'événements garde la
-        fenêtre réactive (déplaçable, réactualisable) pendant le chargement,
-        au lieu d'un long gel perçu comme un plantage."""
-        batch = self._pending_new_paths[:THUMBNAIL_BATCH_SIZE]
-        del self._pending_new_paths[:THUMBNAIL_BATCH_SIZE]
-        for path in batch:
-            self._add_thumbnail(path)
-        self._load_progress_done += len(batch)
+        """Traite les photos en attente une par une, chacune décodée dans un
+        thread de travail séparé (voir _decode_photo_worker) avec un délai
+        maximal : une photo anormalement longue à décoder — fichier énorme,
+        corrompu, ou métadonnées EXIF malformées pouvant provoquer une
+        boucle dans certaines versions de Pillow — ne fige ainsi plus
+        jamais l'interface. Elle est simplement laissée de côté après
+        THUMBNAIL_DECODE_TIMEOUT_SECONDS, et le chargement continue avec
+        les suivantes."""
+        if self._pending_thread is None:
+            if not self._pending_new_paths:
+                self._thumbnail_batch_after_id = None
+                self._relayout()
+                self._end_loading()
+                return
+            path = self._pending_new_paths.pop(0)
+            self._pending_thumbnail_path = path
+            self._pending_result_queue = queue.Queue(maxsize=1)
+            self._pending_thread = threading.Thread(
+                target=_decode_photo_worker,
+                args=(path, THUMBNAIL_SIZE, self._pending_result_queue),
+                daemon=True,  # ne doit jamais empêcher l'application de se fermer
+            )
+            self._pending_deadline = time.monotonic() + THUMBNAIL_DECODE_TIMEOUT_SECONDS
+            self._pending_thread.start()
+            self._thumbnail_batch_after_id = self.root.after(1, self._process_thumbnail_batch)
+            return
+
+        try:
+            thumb_image, capture_dt, error = self._pending_result_queue.get_nowait()
+        except queue.Empty:
+            if time.monotonic() < self._pending_deadline:
+                # Toujours en cours : on revérifie bientôt sans bloquer
+                # l'interface entre-temps (l'utilisateur peut continuer à
+                # faire défiler la liste, redimensionner la fenêtre...).
+                self._thumbnail_batch_after_id = self.root.after(THUMBNAIL_POLL_MS, self._process_thumbnail_batch)
+                return
+            logger.warning(
+                "Chargement de %s anormalement long (plus de %d secondes), photo laissée "
+                "de côté pour cette actualisation ; le chargement continue avec les suivantes.",
+                self._pending_thumbnail_path, THUMBNAIL_DECODE_TIMEOUT_SECONDS,
+            )
+            # Le thread abandonné continue en arrière-plan jusqu'à sa fin
+            # naturelle (rien en Python ne permet de l'interrompre de
+            # force), mais étant "daemon", il ne bloque jamais la fermeture
+            # de l'application, et l'interface n'est plus jamais gelée en
+            # l'attendant.
+            self._finish_one_thumbnail(self._pending_thumbnail_path, None, None)
+            self._thumbnail_batch_after_id = self.root.after(1, self._process_thumbnail_batch)
+            return
+
+        if error:
+            logger.warning("Impossible de générer la vignette pour %s : %s", self._pending_thumbnail_path, error)
+        self._finish_one_thumbnail(self._pending_thumbnail_path, thumb_image, capture_dt)
+        self._thumbnail_batch_after_id = self.root.after(1, self._process_thumbnail_batch)
+
+    def _finish_one_thumbnail(
+        self, path: Path, thumb_image: Optional[Image.Image], capture_dt: Optional[datetime]
+    ) -> None:
+        self._pending_thread = None
+        self._pending_result_queue = None
+        self._pending_thumbnail_path = None
+        # ImageTk.PhotoImage doit être créé dans le thread principal (Tk
+        # n'est pas thread-safe) : c'est pourquoi le thread de travail
+        # renvoie une image PIL ordinaire, convertie ici seulement.
+        photo_image = ImageTk.PhotoImage(thumb_image) if thumb_image is not None else None
+        self._add_thumbnail(path, capture_dt, photo_image)
+        self._load_progress_done += 1
         self._show_load_progress(
             f"Chargement des photos… {self._load_progress_done}/{self._load_progress_total}",
             value=self._load_progress_done,
             maximum=self._load_progress_total,
         )
-
-        if self._pending_new_paths:
-            self._thumbnail_batch_after_id = self.root.after(1, self._process_thumbnail_batch)
-        else:
-            self._thumbnail_batch_after_id = None
-            self._relayout()
-            self._end_loading()
 
     def _show_load_progress(
         self, text: str, *, indeterminate: bool = False, value: int = 0, maximum: int = 1
@@ -546,16 +644,17 @@ class App:
         Tooltip(zoom_btn, "Cliquer pour zoomer")
         return zoom_btn
 
-    def _add_thumbnail(self, path: Path) -> None:
+    def _add_thumbnail(
+        self, path: Path, capture_dt: Optional[datetime], thumb_image: Optional[ImageTk.PhotoImage]
+    ) -> None:
         if path in self._selected_vars:
             return
-        if path not in self._capture_dt_cache:
-            self._capture_dt_cache[path] = exif_utils.get_capture_datetime(path)
+        self._capture_dt_cache[path] = capture_dt
 
         var = tk.IntVar(value=0)
         var.trace_add("write", lambda *_a, p=path: self._on_selection_changed(p))
 
-        cell = self._build_list_row(path, var)
+        cell = self._build_list_row(path, var, thumb_image)
 
         self._selected_vars[path] = var
         self._cells[path] = cell
@@ -571,14 +670,13 @@ class App:
                 pass
         self._update_selection_count()
 
-    def _build_list_row(self, path: Path, var: tk.IntVar) -> ttk.Frame:
+    def _build_list_row(self, path: Path, var: tk.IntVar, thumb: Optional[ImageTk.PhotoImage]) -> ttk.Frame:
         row = ttk.Frame(self._grid_frame, padding=6, style="Row.TFrame")
         draggable_widgets: list[tk.Widget] = [row]
         checkbox = ttk.Checkbutton(row, variable=var)
         checkbox.pack(side="left")
         scrollable_widgets: list[tk.Widget] = [row, checkbox]
 
-        thumb = self._load_thumbnail(path, THUMBNAIL_SIZE)
         if thumb is not None:
             self._thumbnail_refs[path] = thumb
             image_container = tk.Frame(row, background=theme.current_palette().paper)
@@ -739,21 +837,6 @@ class App:
                 row += 1
 
         self._update_selection_count()
-
-    def _load_thumbnail(self, path: Path, size: tuple[int, int]) -> Optional[ImageTk.PhotoImage]:
-        try:
-            with Image.open(path) as img:
-                # Décodage direct à taille réduite (bien plus rapide qu'un
-                # décodage plein format suivi d'un redimensionnement) :
-                # important pour rester fluide avec beaucoup de photos de
-                # smartphone haute résolution dans le dossier entrant.
-                img.draft("RGB", size)
-                img = ImageOps.exif_transpose(img)
-                img.thumbnail(size)
-                return ImageTk.PhotoImage(img)
-        except Exception as exc:
-            logger.warning("Impossible de générer la vignette pour %s : %s", path, exc)
-            return None
 
     def _update_selection_count(self) -> None:
         total = len(self._ordered_paths)

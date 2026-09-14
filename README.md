@@ -80,11 +80,15 @@ dossier partagé dans l'explorateur de fichiers du système.
 - **Liste des photos** : présentation plate (sans effet de carte/relief),
   regroupée automatiquement par jour.
 - **Bouton Actualiser** : scanne le dossier entrant et charge les nouvelles
-  vignettes par petits lots (barre de progression), sans bloquer la
-  fenêtre. Un fichier tout juste synchronisé peut avoir besoin d'être revu
-  une seconde fois pour être jugé stable (transfert terminé) : une seule
-  relance automatique et bornée s'en charge, jamais de scan continu en
-  arrière-plan.
+  vignettes une par une (barre de progression), chacune décodée dans un
+  thread de travail séparé du reste de l'interface. Une photo anormalement
+  longue à décoder (fichier énorme, corrompu...) est ainsi automatiquement
+  laissée de côté après quelques secondes au lieu de bloquer indéfiniment
+  le chargement des suivantes — elle reste listée (sans vignette) plutôt
+  que d'être cachée. Un fichier tout juste synchronisé peut avoir besoin
+  d'être revu une seconde fois pour être jugé stable (transfert terminé) :
+  une seule relance automatique et bornée s'en charge, jamais de scan
+  continu en arrière-plan.
 - **Recherche et tri** : une barre de recherche filtre par nom de fichier ;
   un menu déroulant trie par date de prise de vue (regroupement automatique
   par jour), nom de fichier ou ordre d'arrivée.
