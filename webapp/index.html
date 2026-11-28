@@ -3,12 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>PhotoDermato — web (socle minimal)</title>
+    <title>PhotoDermato</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <header class="toolbar">
-      <h1>PhotoDermato <span class="badge">web · socle minimal</span></h1>
+      <div class="toolbar-title">
+        <h1>PhotoDermato</h1>
+        <span class="subtitle">Tri des photos &mdash; version web, socle minimal</span>
+      </div>
       <p class="compat-note">
         Fonctionne avec Microsoft Edge et Google Chrome. Avec Brave, l'accès aux dossiers est désactivé par
         défaut : ouvrez <code>brave://flags</code>, cherchez « File System Access API », activez-la, puis
@@ -16,16 +19,17 @@
       </p>
       <div class="folder-controls">
         <div class="folder-slot">
-          <span class="folder-label">Dossier entrant :</span>
+          <span class="folder-label">Dossier entrant</span>
           <span class="folder-name" id="incoming-name">non choisi</span>
-          <button id="incoming-btn" type="button">📂 Choisir…</button>
+          <button id="incoming-btn" type="button">Choisir</button>
         </div>
         <div class="folder-slot">
-          <span class="folder-label">Dossier partagé :</span>
+          <span class="folder-label">Dossier partagé</span>
           <span class="folder-name" id="shared-name">non choisi</span>
-          <button id="shared-btn" type="button">📁 Choisir…</button>
+          <button id="shared-btn" type="button">Choisir</button>
         </div>
-        <button id="refresh-btn" type="button" disabled>🔄 Actualiser</button>
+        <button id="refresh-btn" type="button" disabled>Actualiser</button>
+        <button id="burst-btn" type="button" disabled>Trouver une rafale (&plusmn;5 min)</button>
       </div>
     </header>
 
@@ -37,11 +41,44 @@
     </main>
 
     <footer class="session-bar" id="session-bar" hidden>
-      <div class="selection-count" id="selection-count">0 photo(s) sélectionnée(s)</div>
-      <label>IPP <input id="ipp-input" type="text" placeholder="laisser vide si inconnu" /></label>
-      <label>Tags <input id="tags-input" type="text" placeholder="ex : Eczema, Avant-bras" /></label>
-      <label>Date <input id="date-input" type="date" /></label>
-      <button id="create-session-btn" type="button" class="primary" disabled>✅ Créer la session</button>
+      <div class="session-row">
+        <div class="selection-count" id="selection-count">0 photo(s) sélectionnée(s)</div>
+      </div>
+
+      <div class="session-row session-row-fields">
+        <label class="field">
+          <span class="field-label">IPP</span>
+          <div class="field-with-button">
+            <input id="ipp-input" type="text" placeholder="laisser vide si inconnu" autocomplete="off" />
+            <button id="barcode-btn" type="button" disabled>Lire le code-barre</button>
+          </div>
+        </label>
+
+        <label class="field field-date">
+          <span class="field-label">Date</span>
+          <input id="date-input" type="date" />
+        </label>
+      </div>
+
+      <div class="session-row">
+        <div class="field field-tags">
+          <span class="field-label">Tags (pathologie, localisation&hellip;)</span>
+          <div class="tag-field" id="tag-field">
+            <div class="tag-chips" id="tag-chips"></div>
+            <input
+              id="tag-search-input"
+              type="text"
+              placeholder="Rechercher ou ajouter un tag&hellip;"
+              autocomplete="off"
+            />
+            <ul class="tag-suggestions" id="tag-suggestions" hidden></ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="session-row session-row-actions">
+        <button id="create-session-btn" type="button" class="primary" disabled>Créer la session</button>
+      </div>
     </footer>
 
     <div id="toast" class="toast" hidden></div>
@@ -50,6 +87,11 @@
     <script src="js/exif.js"></script>
     <script src="js/storage.js"></script>
     <script src="js/fs-utils.js"></script>
+    <script src="js/tags-data.js"></script>
+    <script src="js/tags.js"></script>
+    <script src="js/burst.js"></script>
+    <script src="js/vendor/zxing.min.js"></script>
+    <script src="js/barcode.js"></script>
     <script src="js/app.js"></script>
   </body>
 </html>

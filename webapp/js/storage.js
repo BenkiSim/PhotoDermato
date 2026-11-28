@@ -13,16 +13,46 @@
 (function (global) {
   const DB_NAME = "photodermato";
   const STORE_NAME = "handles";
+  const MISC_STORE_NAME = "misc";
+  const CUSTOM_TAGS_KEY = "customTags";
 
   function openDb() {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, 1);
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore(STORE_NAME);
+      const request = indexedDB.open(DB_NAME, 2);
+      request.onupgradeneeded = (event) => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
+        if (!db.objectStoreNames.contains(MISC_STORE_NAME)) db.createObjectStore(MISC_STORE_NAME);
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
+  }
+
+  // Tags ajoutés en texte libre par l'utilisateur (absents de tags.txt) :
+  // mémorisés localement dans ce navigateur pour être reproposés aux
+  // prochaines sessions, sans jamais être envoyés nulle part.
+  async function loadCustomTags() {
+    const db = await openDb();
+    const tags = await new Promise((resolve, reject) => {
+      const tx = db.transaction(MISC_STORE_NAME, "readonly");
+      const request = tx.objectStore(MISC_STORE_NAME).get(CUSTOM_TAGS_KEY);
+      request.onsuccess = () => resolve(request.result ?? []);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    return tags;
+  }
+
+  async function saveCustomTags(tags) {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(MISC_STORE_NAME, "readwrite");
+      tx.objectStore(MISC_STORE_NAME).put(tags, CUSTOM_TAGS_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
   }
 
   async function saveHandle(key, handle) {
@@ -49,5 +79,5 @@
   }
 
   global.PD = global.PD || {};
-  global.PD.storage = { saveHandle, loadHandle };
+  global.PD.storage = { saveHandle, loadHandle, loadCustomTags, saveCustomTags };
 })(typeof window !== "undefined" ? window : globalThis);

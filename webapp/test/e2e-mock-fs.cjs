@@ -192,13 +192,34 @@ async function main() {
   await page.click('.card[data-name="a_exif.jpg"]');
   await page.click('.card[data-name="b_no_exif.jpg"]');
   await page.fill("#ipp-input", "123456");
-  await page.fill("#tags-input", "Eczema, Avant-bras");
+
+  // Tag ajouté par clic sur une suggestion du glossaire (tags.txt) : la
+  // recherche "Zona" remonte aussi "Varicelle zona virus" (sous-chaîne),
+  // on cible donc précisément la suggestion dont le libellé est "Zona".
+  await page.fill("#tag-search-input", "Zona");
+  await page.waitForSelector(".tag-suggestion");
+  const zonaLabel = page.locator(".tag-suggestion span", { hasText: /^Zona$/ });
+  assertEqual(await zonaLabel.count(), 1, "une suggestion dont le libellé exact est « Zona »");
+  await zonaLabel.click();
+  assertEqual(await page.locator(".tag-chip").count(), 1, "la puce « Zona » apparaît après le clic");
+
+  // Tag ajouté par Entrée (correspondance exacte avec le glossaire).
+  await page.fill("#tag-search-input", "Avant-bras");
+  await page.keyboard.press("Enter");
+  assertEqual(await page.locator(".tag-chip").count(), 2, "la puce « Avant-bras » s'ajoute aussi");
+
+  // Une puce retirée disparaît bien (testé puis réajoutée pour la suite).
+  await page.click('.tag-chip:has-text("Avant-bras") .tag-chip-remove');
+  assertEqual(await page.locator(".tag-chip").count(), 1, "la puce retirée disparaît");
+  await page.fill("#tag-search-input", "Avant-bras");
+  await page.keyboard.press("Enter");
+
   await page.fill("#date-input", "2026-07-06");
   await page.click("#create-session-btn");
 
   await page.waitForFunction(() => document.querySelectorAll("#grid .card").length === 0, { timeout: 5000 });
 
-  const expectedFolderName = "Eczema_Avant-bras_06-07-2026_123456";
+  const expectedFolderName = "Zona_Avant-bras_06-07-2026_123456";
   const sharedDirNames = await page.evaluate(() => window.__mockSharedRoot.__listNames());
   assertEqual(sharedDirNames.includes(expectedFolderName), true, "dossier de session créé avec le bon nom");
 
@@ -231,7 +252,12 @@ async function main() {
   await page.waitForSelector("#grid .card", { timeout: 5000 });
   await page.click('.card[data-name="c_unidentified.jpg"]');
   await page.fill("#ipp-input", "");
-  await page.fill("#tags-input", "Zona");
+  assertEqual(await page.locator(".tag-chip").count(), 0, "aucune puce restante après la session précédente");
+  // Tag absent du glossaire : exerce la création d'un tag personnalisé,
+  // mémorisé localement pour les prochaines sessions.
+  await page.fill("#tag-search-input", "TagPersonnalise");
+  await page.keyboard.press("Enter");
+  assertEqual(await page.locator(".tag-chip").count(), 1, "le tag personnalisé devient une puce");
   await page.fill("#date-input", "2026-07-06");
   await page.click("#create-session-btn");
   await page.waitForFunction(() => document.querySelectorAll("#grid .card").length === 0, { timeout: 5000 });
@@ -239,12 +265,23 @@ async function main() {
   const unidentifiedDir = await page.evaluate(() => window.__mockSharedRoot.__getDir("_non_identifiees"));
   assertEqual(unidentifiedDir !== null, true, "sous-dossier _non_identifiees créé");
   const unidentifiedNames = await page.evaluate(() => window.__mockSharedRoot.__getDir("_non_identifiees").__listNames());
-  const match = unidentifiedNames.find((n) => n.startsWith("Zona_06-07-2026_"));
-  assertEqual(!!match, true, `un dossier 'Zona_06-07-2026_HHMMSS' existe parmi ${JSON.stringify(unidentifiedNames)}`);
+  const match = unidentifiedNames.find((n) => n.startsWith("TagPersonnalise_06-07-2026_"));
+  assertEqual(
+    !!match,
+    true,
+    `un dossier 'TagPersonnalise_06-07-2026_HHMMSS' existe parmi ${JSON.stringify(unidentifiedNames)}`,
+  );
   if (match) {
-    const suffix = match.slice("Zona_06-07-2026_".length);
+    const suffix = match.slice("TagPersonnalise_06-07-2026_".length);
     assertEqual(/^\d{6}$/.test(suffix), true, "le suffixe est bien au format HHMMSS");
   }
+
+  const persistedCustomTags = await page.evaluate(() => window.PD.storage.loadCustomTags());
+  assertEqual(
+    persistedCustomTags.includes("TagPersonnalise"),
+    true,
+    "le tag personnalisé est mémorisé localement (IndexedDB) pour les prochaines sessions",
+  );
 
   if (consoleErrors.length) {
     console.error("ERREURS CONSOLE DÉTECTÉES :", consoleErrors);
