@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PhotoDermato — web (socle minimal)</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="toolbar">
+      <h1>PhotoDermato <span class="badge">web · socle minimal</span></h1>
+      <div class="folder-controls">
+        <div class="folder-slot">
+          <span class="folder-label">Dossier entrant :</span>
+          <span class="folder-name" id="incoming-name">non choisi</span>
+          <button id="incoming-btn" type="button">📂 Choisir…</button>
+        </div>
+        <div class="folder-slot">
+          <span class="folder-label">Dossier partagé :</span>
+          <span class="folder-name" id="shared-name">non choisi</span>
+          <button id="shared-btn" type="button">📁 Choisir…</button>
+        </div>
+        <button id="refresh-btn" type="button" disabled>🔄 Actualiser</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="placeholder" class="placeholder">
+        Choisissez d'abord le dossier entrant et le dossier partagé ci-dessus.
+      </div>
+      <div id="grid" class="grid" hidden></div>
+    </main>
+
+    <footer class="session-bar" id="session-bar" hidden>
+      <div class="selection-count" id="selection-count">0 photo(s) sélectionnée(s)</div>
+      <label>IPP <input id="ipp-input" type="text" placeholder="laisser vide si inconnu" /></label>
+      <label>Tags <input id="tags-input" type="text" placeholder="ex : Eczema, Avant-bras" /></label>
+      <label>Date <input id="date-input" type="date" /></label>
+      <button id="create-session-btn" type="button" class="primary" disabled>✅ Créer la session</button>
+    </footer>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <script src="js/naming.js"></script>
+    <script src="js/exif.js"></script>
+    <script src="js/storage.js"></script>
+    <script src="js/fs-utils.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>

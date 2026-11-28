@@ -1,0 +1,215 @@
+/* Palette reprise de gui/theme.py pour rester visuellement cohérent avec
+   l'application de bureau. */
+:root {
+  --ink: #1b211f;
+  --paper: #f7f4ef;
+  --surface: #ffffff;
+  --surface-muted: #efebe3;
+  --line: #e1dcd0;
+  --muted: #716c61;
+  --accent: #1e7c74;
+  --accent-strong: #155f59;
+  --accent-soft: #e2f1ee;
+  --danger: #ae3b32;
+  --danger-soft: #f8e7e4;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Times New Roman", serif;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.toolbar {
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--line);
+  padding: 14px 20px;
+}
+
+.toolbar h1 {
+  margin: 0 0 10px;
+  font-size: 20px;
+}
+
+.badge {
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--muted);
+}
+
+.folder-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.folder-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.folder-label {
+  color: var(--muted);
+}
+
+.folder-name {
+  font-family: "Courier New", monospace;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 2px 8px;
+  border-radius: 4px;
+  min-width: 60px;
+}
+
+button {
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: bold;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent-strong);
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+main {
+  padding: 20px;
+  min-height: 50vh;
+}
+
+.placeholder {
+  color: var(--muted);
+  text-align: center;
+  padding: 60px 20px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 14px;
+}
+
+.card {
+  background: var(--surface);
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+}
+
+.card:hover {
+  border-color: var(--accent);
+}
+
+.card.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.card img {
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  display: block;
+  background: var(--surface-muted);
+}
+
+.card-meta {
+  padding: 6px 8px;
+}
+
+.card-name {
+  font-family: "Courier New", monospace;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-date {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.session-bar {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface-muted);
+  border-top: 1px solid var(--line);
+  padding: 12px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.session-bar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.session-bar input {
+  font-family: inherit;
+  font-size: 14px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.selection-count {
+  font-weight: bold;
+}
+
+.toast {
+  position: fixed;
+  right: 20px;
+  bottom: 90px;
+  background: var(--accent-strong);
+  color: #ffffff;
+  padding: 10px 16px;
+  border-radius: 6px;
+  max-width: 420px;
+}
+
+.toast.error {
+  background: var(--danger);
+}
+
+.unsupported {
+  max-width: 560px;
+  margin: 80px auto;
+  padding: 24px;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  text-align: center;
+}
