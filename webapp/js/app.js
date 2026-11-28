@@ -13,6 +13,13 @@
   // permission readwrite, pas seulement le dossier partagé.
   const ACCESS_MODE = "readwrite";
 
+  // Brave, contrairement à Edge/Chrome, désactive cette API par défaut
+  // (choix de confidentialité) : elle reste disponible derrière un
+  // réglage caché, d'où ce rappel chaque fois qu'un souci d'accès aux
+  // dossiers est détecté.
+  const BRAVE_HINT =
+    "Avec Brave : ouvrez brave://flags, cherchez « File System Access API », activez-la, puis redémarrez le navigateur.";
+
   const state = {
     incomingHandle: null,
     sharedHandle: null,
@@ -70,7 +77,9 @@
     if (!fsUtils.supportsFileSystemAccess()) {
       document.body.innerHTML =
         '<div class="unsupported">Ce navigateur ne permet pas l’accès direct aux fichiers ' +
-        "nécessaires (File System Access API). Utilisez Microsoft Edge ou Google Chrome.</div>";
+        "nécessaires (File System Access API). Utilisez Microsoft Edge ou Google Chrome.<br><br>" +
+        BRAVE_HINT +
+        "</div>";
       return;
     }
 
@@ -106,23 +115,32 @@
   }
 
   async function chooseFolder(kind) {
-    const pending = state[kind + "PendingHandle"];
-    if (pending) {
-      const granted = await fsUtils.ensurePermission(pending, ACCESS_MODE);
-      if (!granted) {
-        showToast("Accès refusé au dossier mémorisé.", true);
-        return;
+    try {
+      const pending = state[kind + "PendingHandle"];
+      if (pending) {
+        const granted = await fsUtils.ensurePermission(pending, ACCESS_MODE);
+        if (!granted) {
+          showToast("Accès refusé au dossier mémorisé.", true);
+          return;
+        }
+        state[kind + "Handle"] = pending;
+        state[kind + "PendingHandle"] = null;
+      } else {
+        const handle = await fsUtils.pickDirectory(ACCESS_MODE);
+        if (!handle) return;
+        state[kind + "Handle"] = handle;
+        await storage.saveHandle(kind, handle);
       }
-      state[kind + "Handle"] = pending;
-      state[kind + "PendingHandle"] = null;
-    } else {
-      const handle = await fsUtils.pickDirectory(ACCESS_MODE);
-      if (!handle) return;
-      state[kind + "Handle"] = handle;
-      await storage.saveHandle(kind, handle);
+      updateFolderUi();
+      if (kind === "incoming") await refreshList();
+    } catch (err) {
+      // Cas typique : Brave avec la fonctionnalité désactivée par défaut
+      // (voir BRAVE_HINT) — le bouton showDirectoryPicker existe mais
+      // l'appel est bloqué/rejeté, plutôt que simplement absent.
+      console.error("Échec de l'accès au dossier :", err);
+      const detail = (err && err.message) || "erreur inconnue";
+      showToast(`Impossible d'accéder au dossier (${detail}). ${BRAVE_HINT}`, true);
     }
-    updateFolderUi();
-    if (kind === "incoming") await refreshList();
   }
 
   function updateFolderUi() {
