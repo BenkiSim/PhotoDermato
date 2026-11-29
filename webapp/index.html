@@ -36,6 +36,12 @@
     </div>
 
     <main>
+      <div class="progress-bar" id="progress-bar" hidden>
+        <div class="progress-bar-track">
+          <div class="progress-bar-fill" id="progress-bar-fill"></div>
+        </div>
+        <span class="progress-bar-label" id="progress-bar-label"></span>
+      </div>
       <div id="placeholder" class="placeholder">
         Choisissez d'abord le dossier entrant et le dossier partagé ci-dessus.
       </div>
@@ -107,6 +113,16 @@
           <button id="folder-viewer-close" type="button">Fermer</button>
         </div>
         <div id="folder-viewer-list" class="folder-viewer-list"></div>
+      </div>
+    </div>
+
+    <div id="image-lightbox" class="folder-viewer" hidden>
+      <div class="lightbox-panel">
+        <div class="folder-viewer-header">
+          <span id="lightbox-title"></span>
+          <button id="lightbox-close" type="button">Fermer</button>
+        </div>
+        <img id="lightbox-img" alt="" />
       </div>
     </div>
 
