@@ -87,33 +87,12 @@ body {
   line-height: 1.1;
 }
 
-.hero-subtitle {
-  margin: 0;
-  font-size: 13px;
-  opacity: 0.92;
-}
-
 /* -- console (contrôles fonctionnels) ------------------------------------ */
 
 .console {
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   padding: 16px 28px;
-}
-
-.compat-note {
-  margin: 0 0 12px;
-  font-size: 12px;
-  color: var(--muted);
-  max-width: 760px;
-}
-
-.compat-note code {
-  font-family: "Courier New", monospace;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  padding: 0 4px;
 }
 
 .folder-controls {
