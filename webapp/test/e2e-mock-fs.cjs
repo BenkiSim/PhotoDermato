@@ -193,25 +193,39 @@ async function main() {
   await page.click('.card[data-name="b_no_exif.jpg"]');
   await page.fill("#ipp-input", "123456");
 
-  // Tag ajouté par clic sur une suggestion du glossaire (tags.txt) : la
+  // Tag de dermatose ajouté par clic sur une suggestion du glossaire : la
   // recherche "Zona" remonte aussi "Varicelle zona virus" (sous-chaîne),
   // on cible donc précisément la suggestion dont le libellé est "Zona".
-  await page.fill("#tag-search-input", "Zona");
-  await page.waitForSelector(".tag-suggestion");
-  const zonaLabel = page.locator(".tag-suggestion span", { hasText: /^Zona$/ });
+  await page.fill("#tag-search-input-dermatose", "Zona");
+  await page.waitForSelector("#tag-suggestions-dermatose .tag-suggestion");
+  const zonaLabel = page.locator("#tag-suggestions-dermatose .tag-suggestion span", { hasText: /^Zona$/ });
   assertEqual(await zonaLabel.count(), 1, "une suggestion dont le libellé exact est « Zona »");
   await zonaLabel.click();
-  assertEqual(await page.locator(".tag-chip").count(), 1, "la puce « Zona » apparaît après le clic");
+  assertEqual(await page.locator("#tag-chips-dermatose .tag-chip").count(), 1, "la puce « Zona » apparaît après le clic");
+  assertEqual(
+    await page.isHidden("#tag-suggestions-dermatose"),
+    true,
+    "le menu de suggestions se referme après un clic sur un tag",
+  );
 
-  // Tag ajouté par Entrée (correspondance exacte avec le glossaire).
-  await page.fill("#tag-search-input", "Avant-bras");
+  // Tag de localisation ajouté par Entrée (correspondance exacte avec le glossaire).
+  await page.fill("#tag-search-input-localisation", "Avant-bras");
   await page.keyboard.press("Enter");
-  assertEqual(await page.locator(".tag-chip").count(), 2, "la puce « Avant-bras » s'ajoute aussi");
+  assertEqual(
+    await page.locator("#tag-chips-localisation .tag-chip").count(),
+    1,
+    "la puce « Avant-bras » s'ajoute côté localisation",
+  );
+  assertEqual(
+    await page.isHidden("#tag-suggestions-localisation"),
+    true,
+    "le menu de suggestions se referme aussi après Entrée",
+  );
 
-  // Une puce retirée disparaît bien (testé puis réajoutée pour la suite).
-  await page.click('.tag-chip:has-text("Avant-bras") .tag-chip-remove');
-  assertEqual(await page.locator(".tag-chip").count(), 1, "la puce retirée disparaît");
-  await page.fill("#tag-search-input", "Avant-bras");
+  // Une puce retirée disparaît bien (testée puis réajoutée pour la suite).
+  await page.click('#tag-chips-localisation .tag-chip:has-text("Avant-bras") .tag-chip-remove');
+  assertEqual(await page.locator("#tag-chips-localisation .tag-chip").count(), 0, "la puce retirée disparaît");
+  await page.fill("#tag-search-input-localisation", "Avant-bras");
   await page.keyboard.press("Enter");
 
   await page.fill("#date-input", "2026-07-06");
@@ -235,9 +249,37 @@ async function main() {
   const toastText = await page.textContent("#toast");
   assertEqual(toastText.includes(expectedFolderName), true, "le toast de succès mentionne le dossier créé");
 
-  // Scénario complémentaire : IPP inconnu -> sous-dossier "_non_identifiees"
-  // avec un suffixe horaire pour éviter toute collision entre patients
-  // partageant les mêmes tags et la même date.
+  // Visionneuse de dossier : le bouton "Voir le dossier de la session"
+  // s'active après une création réussie et liste bien les photos déplacées.
+  assertEqual(await page.isEnabled("#open-last-session-btn"), true, "le bouton 'voir le dossier' est actif après la session");
+  await page.click("#open-last-session-btn");
+  await page.waitForSelector("#folder-viewer:not([hidden])");
+  const viewerTitle = await page.textContent("#folder-viewer-title");
+  assertEqual(viewerTitle.includes(expectedFolderName), true, "le titre de la visionneuse nomme le dossier de session");
+  await page.waitForFunction(() => document.querySelectorAll("#folder-viewer-list .folder-viewer-row").length === 2);
+  const viewerRowNames = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("#folder-viewer-list .folder-viewer-row span")).map((el) => el.textContent),
+  );
+  assertEqual(viewerRowNames.sort(), ["a_exif.jpg", "b_no_exif.jpg"], "la visionneuse liste les photos de la session");
+  await page.click("#folder-viewer-close");
+  assertEqual(await page.isHidden("#folder-viewer"), true, "la visionneuse se ferme");
+
+  // Le bouton "Ouvrir" du dossier partagé liste lui les dossiers de session.
+  assertEqual(await page.isEnabled("#open-shared-btn"), true, "le bouton 'ouvrir' du dossier partagé est actif");
+  await page.click("#open-shared-btn");
+  await page.waitForSelector("#folder-viewer:not([hidden])");
+  await page.waitForFunction(() => document.querySelectorAll("#folder-viewer-list .folder-viewer-row").length === 1);
+  const sharedRowIsDirectory = await page.evaluate(() =>
+    document.querySelector("#folder-viewer-list .folder-viewer-row").classList.contains("is-directory"),
+  );
+  assertEqual(sharedRowIsDirectory, true, "le dossier de session apparaît comme un dossier dans la visionneuse");
+  // Fermeture en cliquant en dehors du panneau (sur le fond assombri).
+  await page.click("#folder-viewer", { position: { x: 5, y: 5 } });
+  assertEqual(await page.isHidden("#folder-viewer"), true, "cliquer en dehors du panneau referme la visionneuse");
+
+  // Scénario complémentaire : IPP inconnu -> pas de sous-dossier dédié,
+  // juste "_non identifiee" en fin de nom, un dossier par type de photo
+  // (tags) directement dans le dossier partagé.
   await page.evaluate(
     ({ noExifB64 }) => {
       function b64ToFile(b64, name) {
@@ -252,35 +294,39 @@ async function main() {
   await page.waitForSelector("#grid .card", { timeout: 5000 });
   await page.click('.card[data-name="c_unidentified.jpg"]');
   await page.fill("#ipp-input", "");
-  assertEqual(await page.locator(".tag-chip").count(), 0, "aucune puce restante après la session précédente");
+  assertEqual(
+    (await page.locator("#tag-chips-dermatose .tag-chip").count()) +
+      (await page.locator("#tag-chips-localisation .tag-chip").count()),
+    0,
+    "aucune puce restante après la session précédente",
+  );
   // Tag absent du glossaire : exerce la création d'un tag personnalisé,
   // mémorisé localement pour les prochaines sessions.
-  await page.fill("#tag-search-input", "TagPersonnalise");
+  await page.fill("#tag-search-input-dermatose", "TagPersonnalise");
   await page.keyboard.press("Enter");
-  assertEqual(await page.locator(".tag-chip").count(), 1, "le tag personnalisé devient une puce");
+  assertEqual(await page.locator("#tag-chips-dermatose .tag-chip").count(), 1, "le tag personnalisé devient une puce");
   await page.fill("#date-input", "2026-07-06");
   await page.click("#create-session-btn");
   await page.waitForFunction(() => document.querySelectorAll("#grid .card").length === 0, { timeout: 5000 });
 
-  const unidentifiedDir = await page.evaluate(() => window.__mockSharedRoot.__getDir("_non_identifiees"));
-  assertEqual(unidentifiedDir !== null, true, "sous-dossier _non_identifiees créé");
-  const unidentifiedNames = await page.evaluate(() => window.__mockSharedRoot.__getDir("_non_identifiees").__listNames());
-  const match = unidentifiedNames.find((n) => n.startsWith("TagPersonnalise_06-07-2026_"));
+  const expectedUnidentifiedName = "TagPersonnalise_06-07-2026_non identifiee";
+  const sharedDirNamesAfter = await page.evaluate(() => window.__mockSharedRoot.__listNames());
   assertEqual(
-    !!match,
+    sharedDirNamesAfter.includes(expectedUnidentifiedName),
     true,
-    `un dossier 'TagPersonnalise_06-07-2026_HHMMSS' existe parmi ${JSON.stringify(unidentifiedNames)}`,
+    `le dossier '${expectedUnidentifiedName}' existe directement dans le dossier partagé (pas de sous-dossier dédié), parmi ${JSON.stringify(sharedDirNamesAfter)}`,
   );
-  if (match) {
-    const suffix = match.slice("TagPersonnalise_06-07-2026_".length);
-    assertEqual(/^\d{6}$/.test(suffix), true, "le suffixe est bien au format HHMMSS");
-  }
+  assertEqual(
+    sharedDirNamesAfter.includes("_non_identifiees"),
+    false,
+    "aucun sous-dossier '_non_identifiees' n'est créé",
+  );
 
   const persistedCustomTags = await page.evaluate(() => window.PD.storage.loadCustomTags());
   assertEqual(
-    persistedCustomTags.includes("TagPersonnalise"),
+    persistedCustomTags.dermatose.includes("TagPersonnalise"),
     true,
-    "le tag personnalisé est mémorisé localement (IndexedDB) pour les prochaines sessions",
+    "le tag personnalisé (dermatose) est mémorisé localement (IndexedDB) pour les prochaines sessions",
   );
 
   if (consoleErrors.length) {

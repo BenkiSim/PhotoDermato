@@ -31,17 +31,22 @@
 
   // Tags ajoutés en texte libre par l'utilisateur (absents de tags.txt) :
   // mémorisés localement dans ce navigateur pour être reproposés aux
-  // prochaines sessions, sans jamais être envoyés nulle part.
+  // prochaines sessions, sans jamais être envoyés nulle part. Stockés
+  // séparément par catégorie (dermatose / localisation), puisque les deux
+  // champs de recherche sont désormais indépendants.
   async function loadCustomTags() {
     const db = await openDb();
-    const tags = await new Promise((resolve, reject) => {
+    const stored = await new Promise((resolve, reject) => {
       const tx = db.transaction(MISC_STORE_NAME, "readonly");
       const request = tx.objectStore(MISC_STORE_NAME).get(CUSTOM_TAGS_KEY);
-      request.onsuccess = () => resolve(request.result ?? []);
+      request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
     db.close();
-    return tags;
+    // Ancien format (tableau unique) vu lors d'une session précédente :
+    // reclassé entièrement en "dermatose" plutôt que perdu.
+    if (Array.isArray(stored)) return { dermatose: stored, localisation: [] };
+    return stored && typeof stored === "object" ? stored : { dermatose: [], localisation: [] };
   }
 
   async function saveCustomTags(tags) {

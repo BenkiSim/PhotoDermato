@@ -1,14 +1,12 @@
 // Logique de l'interface : choix des dossiers, liste des photos
-// entrantes, sélection (y compris par rafale), tags catégorisés, lecture
-// de code-barre pour l'IPP, et création de session (déplacement vers le
-// dossier partagé). Script classique (pas de modules ES, voir naming.js
-// pour le pourquoi).
+// entrantes, sélection (y compris par rafale), tags catégorisés
+// (dermatose / localisation), lecture de code-barre pour l'IPP, et
+// création de session (déplacement vers le dossier partagé). Script
+// classique (pas de modules ES, voir naming.js pour le pourquoi).
 (function () {
   const { naming, exif, storage, fsUtils, tags, burst, barcode } = window.PD;
 
-  // Même convention que config.json côté application de bureau : les
-  // sessions sans IPP connu vont dans ce sous-dossier du dossier partagé.
-  const UNIDENTIFIED_SUBFOLDER = "_non_identifiees";
+  const TAG_KINDS = ["dermatose", "localisation"];
   // Le déplacement modifie les deux dossiers (écriture dans le partagé,
   // suppression dans l'entrant) : les deux ont donc besoin de la
   // permission readwrite, pas seulement le dossier partagé.
@@ -34,10 +32,13 @@
     selected: new Set(),
     burstCursor: 0,
     tagCategories: {}, // tag -> catégorie (déduite des sections de tags.txt)
-    tagOrder: [], // tags dans l'ordre d'apparition (glossaire + tags ajoutés localement)
+    tagPools: { dermatose: [], localisation: [] }, // candidats de recherche par champ
     categoryColors: {},
-    customTags: [],
-    selectedTags: [],
+    customTags: { dermatose: [], localisation: [] },
+    selectedTags: { dermatose: [], localisation: [] },
+    lastSessionDir: null,
+    lastSessionLabel: "",
+    viewerObjectUrls: [],
   };
 
   const els = {};
@@ -48,6 +49,7 @@
       "incoming-btn",
       "shared-name",
       "shared-btn",
+      "open-shared-btn",
       "refresh-btn",
       "burst-btn",
       "placeholder",
@@ -56,12 +58,20 @@
       "selection-count",
       "ipp-input",
       "barcode-btn",
-      "tag-chips",
-      "tag-search-input",
-      "tag-suggestions",
+      "tag-chips-dermatose",
+      "tag-search-input-dermatose",
+      "tag-suggestions-dermatose",
+      "tag-chips-localisation",
+      "tag-search-input-localisation",
+      "tag-suggestions-localisation",
       "date-input",
+      "open-last-session-btn",
       "create-session-btn",
       "toast",
+      "folder-viewer",
+      "folder-viewer-title",
+      "folder-viewer-close",
+      "folder-viewer-list",
     ].forEach((id) => {
       els[id] = document.getElementById(id);
     });
@@ -102,6 +112,16 @@
 
     els["incoming-btn"].addEventListener("click", () => chooseFolder("incoming"));
     els["shared-btn"].addEventListener("click", () => chooseFolder("shared"));
+    els["open-shared-btn"].addEventListener("click", () => {
+      if (state.sharedHandle) openFolderViewer(state.sharedHandle, "Dossier partagé — " + state.sharedHandle.name);
+    });
+    els["open-last-session-btn"].addEventListener("click", () => {
+      if (state.lastSessionDir) openFolderViewer(state.lastSessionDir, "Session — " + state.lastSessionLabel);
+    });
+    els["folder-viewer-close"].addEventListener("click", closeFolderViewer);
+    els["folder-viewer"].addEventListener("click", (e) => {
+      if (e.target === els["folder-viewer"]) closeFolderViewer();
+    });
     els["refresh-btn"].addEventListener("click", refreshList);
     els["burst-btn"].addEventListener("click", findOneBurst);
     els["barcode-btn"].addEventListener("click", onScanBarcode);
@@ -111,7 +131,7 @@
     });
     els["date-input"].value = todayInputValue();
 
-    setupTagField();
+    TAG_KINDS.forEach(setupTagField);
 
     await tryRestoreHandle("incoming");
     await tryRestoreHandle("shared");
@@ -182,8 +202,82 @@
     els["shared-name"].textContent = sharedLabel;
     els["incoming-btn"].textContent = state.incomingPendingHandle ? "Reprendre l'accès" : "Choisir";
     els["shared-btn"].textContent = state.sharedPendingHandle ? "Reprendre l'accès" : "Choisir";
+    els["open-shared-btn"].disabled = !state.sharedHandle;
     els["refresh-btn"].disabled = !state.incomingHandle;
     els["session-bar"].hidden = !(state.incomingHandle && state.sharedHandle);
+  }
+
+  // -- visionneuse de dossier (lecture seule) ----------------------------
+  // La File System Access API ne permet pas à une page web d'ouvrir le
+  // gestionnaire de fichiers natif (Explorateur/Finder) : les handles
+  // qu'elle expose ne révèlent jamais le chemin réel sur le disque, par
+  // conception, pour des raisons de confidentialité du navigateur. Cette
+  // visionneuse intégrée est l'équivalent pratique le plus proche : elle
+  // affiche le contenu du dossier directement dans la page.
+
+  function clearViewerObjectUrls() {
+    for (const url of state.viewerObjectUrls) URL.revokeObjectURL(url);
+    state.viewerObjectUrls = [];
+  }
+
+  function closeFolderViewer() {
+    els["folder-viewer"].hidden = true;
+    clearViewerObjectUrls();
+  }
+
+  async function openFolderViewer(dirHandle, title) {
+    els["folder-viewer-title"].textContent = title;
+    const listEl = els["folder-viewer-list"];
+    clearViewerObjectUrls();
+    listEl.innerHTML = "";
+    els["folder-viewer"].hidden = false;
+
+    let entries;
+    try {
+      entries = [];
+      for await (const entry of dirHandle.values()) entries.push(entry);
+    } catch (err) {
+      const p = document.createElement("p");
+      p.textContent = "Impossible de lire ce dossier : " + err.message;
+      listEl.appendChild(p);
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+
+    if (entries.length === 0) {
+      const p = document.createElement("p");
+      p.className = "folder-viewer-empty";
+      p.textContent = "Dossier vide.";
+      listEl.appendChild(p);
+      return;
+    }
+
+    for (const entry of entries) {
+      const row = document.createElement("div");
+      row.className = "folder-viewer-row";
+      if (entry.kind === "directory") {
+        row.classList.add("is-directory");
+        row.textContent = entry.name;
+      } else if (fsUtils.isImageFile(entry.name)) {
+        try {
+          const file = await entry.getFile();
+          const url = URL.createObjectURL(file);
+          state.viewerObjectUrls.push(url);
+          const img = document.createElement("img");
+          img.src = url;
+          img.alt = entry.name;
+          const label = document.createElement("span");
+          label.textContent = entry.name;
+          row.appendChild(img);
+          row.appendChild(label);
+        } catch (err) {
+          row.textContent = entry.name;
+        }
+      } else {
+        row.textContent = entry.name;
+      }
+      listEl.appendChild(row);
+    }
   }
 
   // -- liste des photos -------------------------------------------------
@@ -389,17 +483,23 @@
     }
   }
 
-  // -- tags ---------------------------------------------------------------
+  // -- tags (dermatose / localisation) -------------------------------------
 
   async function loadTagData() {
     const { categories, order } = tags.parseTagsWithCategories(window.PD.tagsRawText || "");
     state.tagCategories = categories;
-    state.tagOrder = order.slice();
     state.customTags = await storage.loadCustomTags();
-    for (const tag of state.customTags) {
-      if (!state.tagOrder.includes(tag)) state.tagOrder.push(tag);
-    }
-    const categoryOrder = state.tagOrder.map((t) => state.tagCategories[t]).filter(Boolean);
+
+    const localisationOrder = order.filter((t) => categories[t] === "Localisations");
+    const dermatoseOrder = order.filter((t) => categories[t] !== "Localisations");
+    state.tagPools = {
+      dermatose: dermatoseOrder.concat(state.customTags.dermatose.filter((t) => !dermatoseOrder.includes(t))),
+      localisation: localisationOrder.concat(
+        state.customTags.localisation.filter((t) => !localisationOrder.includes(t)),
+      ),
+    };
+
+    const categoryOrder = order.map((t) => categories[t]).filter(Boolean);
     state.categoryColors = tags.assignCategoryColors(categoryOrder);
   }
 
@@ -409,16 +509,18 @@
     return state.categoryColors[category] || "#9a9a94";
   }
 
-  function matchingTagCandidates(query) {
+  function matchingTagCandidates(kind, query) {
     const q = query.trim().toLowerCase();
-    const candidates = state.tagOrder.filter((t) => !state.selectedTags.includes(t));
+    const selected = state.selectedTags[kind];
+    const candidates = state.tagPools[kind].filter((t) => !selected.includes(t));
     const matches = q ? candidates.filter((t) => t.toLowerCase().includes(q)) : candidates;
     return matches.slice(0, 50);
   }
 
-  function renderTagChips() {
-    els["tag-chips"].innerHTML = "";
-    for (const tag of state.selectedTags) {
+  function renderTagChips(kind) {
+    const container = els[`tag-chips-${kind}`];
+    container.innerHTML = "";
+    for (const tag of state.selectedTags[kind]) {
       const chip = document.createElement("span");
       chip.className = "tag-chip";
 
@@ -433,21 +535,22 @@
       removeBtn.type = "button";
       removeBtn.className = "tag-chip-remove";
       removeBtn.textContent = "×";
-      removeBtn.addEventListener("click", () => removeTag(tag));
+      removeBtn.addEventListener("click", () => removeTag(kind, tag));
 
       chip.appendChild(dot);
       chip.appendChild(label);
       chip.appendChild(removeBtn);
-      els["tag-chips"].appendChild(chip);
+      container.appendChild(chip);
     }
   }
 
-  function renderTagSuggestions() {
-    const matches = matchingTagCandidates(els["tag-search-input"].value);
-    const list = els["tag-suggestions"];
-    list.innerHTML = "";
+  function renderTagSuggestions(kind) {
+    const inputEl = els[`tag-search-input-${kind}`];
+    const listEl = els[`tag-suggestions-${kind}`];
+    const matches = matchingTagCandidates(kind, inputEl.value);
+    listEl.innerHTML = "";
     if (matches.length === 0) {
-      list.hidden = true;
+      listEl.hidden = true;
       return;
     }
     for (const tag of matches) {
@@ -461,76 +564,73 @@
       const label = document.createElement("span");
       label.textContent = tag;
 
-      const categoryLabel = document.createElement("span");
-      categoryLabel.className = "tag-suggestion-category";
-      categoryLabel.textContent = state.tagCategories[tag] || "";
-
       li.appendChild(dot);
       li.appendChild(label);
-      li.appendChild(categoryLabel);
       // mousedown (plutôt que click) pour agir avant que le blur de
       // l'input ne masque la liste de suggestions.
       li.addEventListener("mousedown", (e) => {
         e.preventDefault();
-        addTag(tag);
+        addTag(kind, tag);
       });
-      list.appendChild(li);
+      listEl.appendChild(li);
     }
-    list.hidden = false;
+    listEl.hidden = false;
   }
 
-  function addTag(rawTag) {
+  function addTag(kind, rawTag) {
     const trimmed = rawTag.trim();
-    els["tag-search-input"].value = "";
-    if (!trimmed || state.selectedTags.includes(trimmed)) {
-      renderTagSuggestions();
-      return;
-    }
-    state.selectedTags.push(trimmed);
-    const isNew = !state.tagOrder.includes(trimmed);
+    els[`tag-search-input-${kind}`].value = "";
+    // Fermeture systématique après un ajout (clic ou Entrée) : l'utilisateur
+    // relance une recherche volontairement plutôt que de se retrouver avec
+    // la liste complète ré-affichée aussitôt.
+    els[`tag-suggestions-${kind}`].hidden = true;
+    if (!trimmed || state.selectedTags[kind].includes(trimmed)) return;
+
+    state.selectedTags[kind].push(trimmed);
+    const isNew = !state.tagPools[kind].includes(trimmed);
     if (isNew) {
       // Tag libre absent du glossaire : mémorisé localement (ce
       // navigateur uniquement) pour être reproposé aux prochaines
       // sessions, jamais envoyé nulle part.
-      state.customTags.push(trimmed);
-      state.tagOrder.push(trimmed);
+      state.customTags[kind].push(trimmed);
+      state.tagPools[kind].push(trimmed);
       storage.saveCustomTags(state.customTags).catch((err) => console.error("Échec de sauvegarde du tag :", err));
     }
-    renderTagChips();
-    renderTagSuggestions();
+    renderTagChips(kind);
   }
 
-  function removeTag(tag) {
-    state.selectedTags = state.selectedTags.filter((t) => t !== tag);
-    renderTagChips();
-    renderTagSuggestions();
+  function removeTag(kind, tag) {
+    state.selectedTags[kind] = state.selectedTags[kind].filter((t) => t !== tag);
+    renderTagChips(kind);
   }
 
-  function commitPendingTagInput() {
-    const text = els["tag-search-input"].value.trim();
+  function commitPendingTagInput(kind) {
+    const text = els[`tag-search-input-${kind}`].value.trim();
     if (!text) return;
-    const matches = matchingTagCandidates(text);
+    const matches = matchingTagCandidates(kind, text);
     const exact = matches.find((t) => t.toLowerCase() === text.toLowerCase());
-    addTag(exact || text);
+    addTag(kind, exact || text);
   }
 
-  function setupTagField() {
-    els["tag-search-input"].addEventListener("input", renderTagSuggestions);
-    els["tag-search-input"].addEventListener("focus", renderTagSuggestions);
-    els["tag-search-input"].addEventListener("blur", () => {
+  function setupTagField(kind) {
+    const inputEl = els[`tag-search-input-${kind}`];
+    const listEl = els[`tag-suggestions-${kind}`];
+    inputEl.addEventListener("input", () => renderTagSuggestions(kind));
+    inputEl.addEventListener("focus", () => renderTagSuggestions(kind));
+    inputEl.addEventListener("blur", () => {
       setTimeout(() => {
-        els["tag-suggestions"].hidden = true;
+        listEl.hidden = true;
       }, 150);
     });
-    els["tag-search-input"].addEventListener("keydown", (e) => {
+    inputEl.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        commitPendingTagInput();
+        commitPendingTagInput(kind);
       } else if (e.key === "Escape") {
-        els["tag-suggestions"].hidden = true;
+        listEl.hidden = true;
       }
     });
-    renderTagChips();
+    renderTagChips(kind);
   }
 
   // -- création de session ------------------------------------------------
@@ -544,8 +644,8 @@
       showToast("L'IPP doit être uniquement numérique (ou laissé vide si inconnu).", true);
       return;
     }
-    commitPendingTagInput();
-    const sessionTags = state.selectedTags.slice();
+    TAG_KINDS.forEach(commitPendingTagInput);
+    const sessionTags = [...state.selectedTags.dermatose, ...state.selectedTags.localisation];
     const dateValue = els["date-input"].value;
     const date = dateValue ? new Date(dateValue + "T00:00:00") : new Date();
 
@@ -556,14 +656,14 @@
 
     try {
       const folderName = naming.buildFolderName(ippRaw || null, sessionTags, date);
-      let destRoot = state.sharedHandle;
-      let finalFolderName = folderName;
-      if (!ippRaw) {
-        destRoot = await fsUtils.getOrCreateSubdirectory(state.sharedHandle, UNIDENTIFIED_SUBFOLDER);
-        const now = new Date();
-        finalFolderName = `${folderName}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
-      }
-      const sessionDir = await fsUtils.getOrCreateSubdirectory(destRoot, finalFolderName);
+      // Pas de sous-dossier dédié aux patients non identifiés : chaque
+      // session garde son propre dossier, directement dans le dossier
+      // partagé, juste marqué "non identifiee" en fin de nom. Deux
+      // sessions sans IPP mais de même type (mêmes tags, même date)
+      // partagent naturellement le même dossier plutôt que d'être
+      // dispersées sous des noms uniques.
+      const finalFolderName = ippRaw ? folderName : `${folderName}_non identifiee`;
+      const sessionDir = await fsUtils.getOrCreateSubdirectory(state.sharedHandle, finalFolderName);
 
       let moved = 0;
       const failures = [];
@@ -592,11 +692,14 @@
       state.burstCursor = 0;
 
       if (failures.length === 0) {
+        state.lastSessionDir = sessionDir;
+        state.lastSessionLabel = finalFolderName;
+        els["open-last-session-btn"].disabled = false;
+
         showToast(`Session créée : ${finalFolderName} (${moved} photo(s)).`, false);
         els["ipp-input"].value = "";
-        state.selectedTags = [];
-        renderTagChips();
-        renderTagSuggestions();
+        state.selectedTags = { dermatose: [], localisation: [] };
+        TAG_KINDS.forEach(renderTagChips);
         delete els["date-input"].dataset.userEdited;
         els["date-input"].value = todayInputValue();
       } else {
