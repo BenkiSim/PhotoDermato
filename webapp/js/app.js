@@ -566,8 +566,20 @@
 
   // -- rafales ----------------------------------------------------------
 
+  // Ordre réellement affiché (groupé par jour, jour le plus récent en
+  // premier, chronologique à l'intérieur d'un jour) : différent de l'ordre
+  // brut de state.photos (trié par date de modification de fichier,
+  // toutes photos confondues). "Trouver une rafale" doit proposer le
+  // groupe qui apparaît en premier à l'écran, donc son indexation doit
+  // suivre cet ordre d'affichage, pas l'ordre brut.
+  function renderedOrder() {
+    const flat = [];
+    for (const group of groupPhotosByDay(state.photos)) flat.push(...group.photos);
+    return flat;
+  }
+
   function recomputeBurstHighlighting() {
-    const indexMap = new Map(state.photos.map((p, i) => [p.name, i]));
+    const indexMap = new Map(renderedOrder().map((p, i) => [p.name, i]));
     const clusters = burst.orderedBursts(state.photos, (name) => indexMap.get(name));
     const membership = new Map();
     clusters.forEach((cluster, idx) => {
@@ -584,7 +596,7 @@
 
   function findOneBurst() {
     if (state.photos.length === 0) return;
-    const indexMap = new Map(state.photos.map((p, i) => [p.name, i]));
+    const indexMap = new Map(renderedOrder().map((p, i) => [p.name, i]));
     const clusters = burst.orderedBursts(state.photos, (name) => indexMap.get(name));
     if (clusters.length === 0) {
       state.burstCursor = 0;
