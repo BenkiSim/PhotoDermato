@@ -23,6 +23,21 @@
   const BRAVE_HINT =
     "Avec Brave : ouvrez brave://flags, cherchez « File System Access API », activez-la, puis redémarrez le navigateur.";
 
+  const MONTHS_FR = [
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+  ];
+
   const state = {
     incomingHandle: null,
     sharedHandle: null,
@@ -72,6 +87,13 @@
       "folder-viewer-title",
       "folder-viewer-close",
       "folder-viewer-list",
+      "progress-bar",
+      "progress-bar-fill",
+      "progress-bar-label",
+      "image-lightbox",
+      "lightbox-title",
+      "lightbox-img",
+      "lightbox-close",
     ].forEach((id) => {
       els[id] = document.getElementById(id);
     });
@@ -122,6 +144,11 @@
     els["folder-viewer"].addEventListener("click", (e) => {
       if (e.target === els["folder-viewer"]) closeFolderViewer();
     });
+    els["lightbox-close"].addEventListener("click", closeImageLightbox);
+    els["image-lightbox"].addEventListener("click", (e) => {
+      if (e.target === els["image-lightbox"]) closeImageLightbox();
+    });
+    document.addEventListener("keydown", onGlobalKeydown);
     els["refresh-btn"].addEventListener("click", refreshList);
     els["burst-btn"].addEventListener("click", findOneBurst);
     els["barcode-btn"].addEventListener("click", onScanBarcode);
@@ -280,6 +307,47 @@
     }
   }
 
+  // -- agrandissement d'une photo (lecture seule) ------------------------
+
+  function openImageLightbox(photo) {
+    els["lightbox-title"].textContent = photo.name;
+    els["lightbox-img"].src = photo.objectUrl;
+    els["lightbox-img"].alt = photo.name;
+    els["image-lightbox"].hidden = false;
+  }
+
+  function closeImageLightbox() {
+    els["image-lightbox"].hidden = true;
+  }
+
+  // -- raccourcis clavier -------------------------------------------------
+  // Entrée est contextuelle, comme dans l'application de bureau : rien de
+  // sélectionné -> cherche une rafale ; une sélection en place -> crée la
+  // session. Permet d'enchaîner rafale puis session au clavier (Entrée,
+  // Entrée...) sans toucher la souris. Échap ferme la fenêtre ouverte
+  // (visionneuse de dossier ou agrandissement de photo).
+
+  function onGlobalKeydown(e) {
+    if (e.key === "Escape") {
+      if (!els["image-lightbox"].hidden) closeImageLightbox();
+      else if (!els["folder-viewer"].hidden) closeFolderViewer();
+      return;
+    }
+    if (e.key !== "Enter") return;
+    if (!els["image-lightbox"].hidden || !els["folder-viewer"].hidden) return;
+    const active = document.activeElement;
+    if (active === els["tag-search-input-dermatose"] || active === els["tag-search-input-localisation"]) {
+      // Ces champs gèrent déjà Entrée eux-mêmes (ajout du tag en cours de saisie).
+      return;
+    }
+    e.preventDefault();
+    if (state.selected.size === 0) {
+      findOneBurst();
+    } else if (!els["create-session-btn"].disabled) {
+      onCreateSession();
+    }
+  }
+
   // -- liste des photos -------------------------------------------------
 
   async function refreshList() {
@@ -310,17 +378,40 @@
     updateSelectionUi();
     els["burst-btn"].disabled = state.photos.length === 0;
 
-    // La liste s'affiche tout de suite avec les vignettes ; les dates
-    // EXIF se complètent ensuite en arrière-plan sans bloquer l'affichage,
-    // et le repère de rafale se met à jour au fur et à mesure.
+    // La liste s'affiche tout de suite avec les vignettes (regroupées par
+    // jour d'après la date de modification du fichier) ; les dates EXIF se
+    // complètent ensuite en arrière-plan sans bloquer l'affichage. Une
+    // photo peut alors changer de groupe de jour une fois sa vraie date de
+    // prise de vue connue : le réaffichage est donc groupé (via un délai
+    // court) plutôt que refait à chaque photo individuellement.
+    const total = state.photos.length;
+    let done = 0;
+    if (total > 0) {
+      els["progress-bar"].hidden = false;
+      updateProgressBar(0, total);
+    }
     state.photos.forEach(async (photo) => {
       photo.captureDate = await exif.readCaptureDate(photo.file);
-      if (photo._dateEl) photo._dateEl.textContent = formatDateFr(photo.captureDate);
-      recomputeBurstHighlighting();
+      done += 1;
+      updateProgressBar(done, total);
+      scheduleRegroup();
+      if (done === total) els["progress-bar"].hidden = true;
     });
 
     els["refresh-btn"].disabled = false;
     els["refresh-btn"].textContent = previousLabel;
+  }
+
+  function updateProgressBar(done, total) {
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    els["progress-bar-fill"].style.width = pct + "%";
+    els["progress-bar-label"].textContent = `Chargement des dates : ${done} / ${total}`;
+  }
+
+  let _regroupTimer = null;
+  function scheduleRegroup() {
+    clearTimeout(_regroupTimer);
+    _regroupTimer = setTimeout(renderGrid, 200);
   }
 
   function formatDateFr(date) {
@@ -329,6 +420,87 @@
       `${pad2(date.getDate())}/${pad2(date.getMonth() + 1)}/${date.getFullYear()} ` +
       `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
     );
+  }
+
+  // Date utilisée pour grouper/trier une photo : la date de prise de vue
+  // (EXIF) une fois connue, sinon la date de modification du fichier en
+  // attendant (toujours disponible immédiatement, contrairement à l'EXIF
+  // qui se lit en arrière-plan).
+  function effectiveDateFor(photo) {
+    return photo.captureDate || new Date(photo.file.lastModified);
+  }
+
+  function dayKeyFor(photo) {
+    const d = effectiveDateFor(photo);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function dayLabelFor(photo) {
+    const d = effectiveDateFor(photo);
+    return `${d.getDate()} ${MONTHS_FR[d.getMonth()]} ${d.getFullYear()}`;
+  }
+
+  // Groupes du plus récent au plus ancien (comme l'application de bureau),
+  // photos triées chronologiquement à l'intérieur d'un même jour.
+  function groupPhotosByDay(photos) {
+    const groups = new Map();
+    for (const photo of photos) {
+      const key = dayKeyFor(photo);
+      if (!groups.has(key)) groups.set(key, { label: dayLabelFor(photo), photos: [] });
+      groups.get(key).photos.push(photo);
+    }
+    const orderedKeys = Array.from(groups.keys()).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+    return orderedKeys.map((key) => {
+      const group = groups.get(key);
+      group.photos.sort((a, b) => effectiveDateFor(a) - effectiveDateFor(b));
+      return group;
+    });
+  }
+
+  function buildCard(photo) {
+    const card = document.createElement("div");
+    card.className = "card" + (state.selected.has(photo.name) ? " selected" : "");
+    card.dataset.name = photo.name;
+
+    const imageWrap = document.createElement("div");
+    imageWrap.className = "card-image-wrap";
+
+    const img = document.createElement("img");
+    img.src = photo.objectUrl;
+    img.loading = "lazy";
+    img.alt = photo.name;
+
+    const zoomBtn = document.createElement("button");
+    zoomBtn.type = "button";
+    zoomBtn.className = "card-zoom-btn";
+    zoomBtn.textContent = "Zoom";
+    zoomBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openImageLightbox(photo);
+    });
+
+    imageWrap.appendChild(img);
+    imageWrap.appendChild(zoomBtn);
+
+    const meta = document.createElement("div");
+    meta.className = "card-meta";
+    const nameEl = document.createElement("div");
+    nameEl.className = "card-name";
+    nameEl.textContent = photo.name;
+    const dateEl = document.createElement("div");
+    dateEl.className = "card-date";
+    dateEl.textContent = formatDateFr(photo.captureDate);
+
+    meta.appendChild(nameEl);
+    meta.appendChild(dateEl);
+    card.appendChild(imageWrap);
+    card.appendChild(meta);
+    card.addEventListener("click", () => toggleSelect(photo.name));
+
+    photo._cardEl = card;
+    photo._dateEl = dateEl;
+
+    return card;
   }
 
   function renderGrid() {
@@ -351,35 +523,16 @@
     els.grid.hidden = false;
     els.grid.innerHTML = "";
 
-    for (const photo of state.photos) {
-      const card = document.createElement("div");
-      card.className = "card" + (state.selected.has(photo.name) ? " selected" : "");
-      card.dataset.name = photo.name;
+    for (const group of groupPhotosByDay(state.photos)) {
+      const header = document.createElement("div");
+      header.className = "day-header";
+      header.textContent = `${group.label} (${group.photos.length} photo(s))`;
+      els.grid.appendChild(header);
 
-      const img = document.createElement("img");
-      img.src = photo.objectUrl;
-      img.loading = "lazy";
-      img.alt = photo.name;
-
-      const meta = document.createElement("div");
-      meta.className = "card-meta";
-      const nameEl = document.createElement("div");
-      nameEl.className = "card-name";
-      nameEl.textContent = photo.name;
-      const dateEl = document.createElement("div");
-      dateEl.className = "card-date";
-      dateEl.textContent = formatDateFr(photo.captureDate);
-
-      meta.appendChild(nameEl);
-      meta.appendChild(dateEl);
-      card.appendChild(img);
-      card.appendChild(meta);
-      card.addEventListener("click", () => toggleSelect(photo.name));
-
-      photo._cardEl = card;
-      photo._dateEl = dateEl;
-
-      els.grid.appendChild(card);
+      const dayGrid = document.createElement("div");
+      dayGrid.className = "day-grid";
+      for (const photo of group.photos) dayGrid.appendChild(buildCard(photo));
+      els.grid.appendChild(dayGrid);
     }
 
     recomputeBurstHighlighting();
@@ -413,8 +566,20 @@
 
   // -- rafales ----------------------------------------------------------
 
+  // Ordre réellement affiché (groupé par jour, jour le plus récent en
+  // premier, chronologique à l'intérieur d'un jour) : différent de l'ordre
+  // brut de state.photos (trié par date de modification de fichier,
+  // toutes photos confondues). "Trouver une rafale" doit proposer le
+  // groupe qui apparaît en premier à l'écran, donc son indexation doit
+  // suivre cet ordre d'affichage, pas l'ordre brut.
+  function renderedOrder() {
+    const flat = [];
+    for (const group of groupPhotosByDay(state.photos)) flat.push(...group.photos);
+    return flat;
+  }
+
   function recomputeBurstHighlighting() {
-    const indexMap = new Map(state.photos.map((p, i) => [p.name, i]));
+    const indexMap = new Map(renderedOrder().map((p, i) => [p.name, i]));
     const clusters = burst.orderedBursts(state.photos, (name) => indexMap.get(name));
     const membership = new Map();
     clusters.forEach((cluster, idx) => {
@@ -431,7 +596,7 @@
 
   function findOneBurst() {
     if (state.photos.length === 0) return;
-    const indexMap = new Map(state.photos.map((p, i) => [p.name, i]));
+    const indexMap = new Map(renderedOrder().map((p, i) => [p.name, i]));
     const clusters = burst.orderedBursts(state.photos, (name) => indexMap.get(name));
     if (clusters.length === 0) {
       state.burstCursor = 0;
