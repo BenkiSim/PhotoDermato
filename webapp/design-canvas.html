@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PhotoDermato — maquette</title>
+    <link rel="stylesheet" href="design-canvas.css" />
+    <style>
+      /* Ces styles ne concernent que la maquette elle-même (étiquettes de
+         section, séparateurs), pas l'interface de PhotoDermato : à ne pas
+         reporter dans design-canvas.css lors du report vers style.css. */
+      .canvas-section {
+        border-bottom: 6px solid #222;
+        margin-bottom: 8px;
+      }
+      .canvas-section-label {
+        background: #222;
+        color: #fff;
+        font: 11px "Courier New", monospace;
+        letter-spacing: 0.05em;
+        padding: 4px 10px;
+      }
+      /* Dans la vraie appli, main réserve de la hauteur pour une grille
+         qui peut contenir des centaines de photos ; ici on n'en montre
+         que quatre à titre d'exemple, pas besoin de cet espace réservé. */
+      .canvas-section main {
+        min-height: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <p style="padding: 12px 20px; margin: 0; background: #fffbe6; border-bottom: 1px solid #e2d98a; font-size: 13px">
+      Maquette statique, sans logique réelle (pas de JavaScript) : modifiez ce fichier et design-canvas.css
+      librement, sans risque pour l'application réelle (index.html / style.css / js/). Prévenez-moi quand
+      c'est prêt à reporter.
+    </p>
+
+    <div class="canvas-section">
+      <div class="canvas-section-label">EN-TÊTE</div>
+      <header class="hero">
+        <div class="hero-badge">PD</div>
+        <h1 class="hero-title">PhotoDermato</h1>
+        <p class="hero-subtitle">
+          Tri des photos de dermatologie, directement dans le navigateur, sans installation. Aucune donnée
+          n'est envoyée hors de cet ordinateur.
+        </p>
+      </header>
+    </div>
+
+    <div class="canvas-section">
+      <div class="canvas-section-label">CONSOLE (dossiers, actions)</div>
+      <div class="console">
+        <p class="compat-note">
+          Fonctionne avec Microsoft Edge et Google Chrome. Avec Brave, l'accès aux dossiers est désactivé par
+          défaut : ouvrez <code>brave://flags</code>, cherchez « File System Access API », activez-la, puis
+          redémarrez le navigateur.
+        </p>
+        <div class="folder-controls">
+          <div class="folder-slot">
+            <span class="folder-label">Dossier entrant</span>
+            <span class="folder-name">Entrant_Dermato</span>
+            <button type="button">Choisir</button>
+          </div>
+          <div class="folder-slot">
+            <span class="folder-label">Dossier partagé</span>
+            <span class="folder-name">Partage_Service</span>
+            <button type="button">Choisir</button>
+            <button type="button">Ouvrir</button>
+          </div>
+          <button type="button">Actualiser</button>
+          <button type="button">Trouver une rafale (&plusmn;5 min)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="canvas-section">
+      <div class="canvas-section-label">GRILLE DE PHOTOS (une sélectionnée, deux en rafale)</div>
+      <main>
+        <div class="grid">
+          <div class="card selected">
+            <div style="height: 120px; background: #b3c7e6"></div>
+            <div class="card-meta">
+              <div class="card-name">IMG_20261128_0931.jpg</div>
+              <div class="card-date">28/11/2026 09:31</div>
+            </div>
+          </div>
+          <div class="card burst-a">
+            <div style="height: 120px; background: #c9b89a"></div>
+            <div class="card-meta">
+              <div class="card-name">IMG_20261128_0933.jpg</div>
+              <div class="card-date">28/11/2026 09:33</div>
+            </div>
+          </div>
+          <div class="card burst-a">
+            <div style="height: 120px; background: #a6c9a6"></div>
+            <div class="card-meta">
+              <div class="card-name">IMG_20261128_0934.jpg</div>
+              <div class="card-date">28/11/2026 09:34</div>
+            </div>
+          </div>
+          <div class="card">
+            <div style="height: 120px; background: #cfa6c9"></div>
+            <div class="card-meta">
+              <div class="card-name">IMG_20261128_1102.jpg</div>
+              <div class="card-date">28/11/2026 11:02</div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div class="canvas-section">
+      <div class="canvas-section-label">FORMULAIRE DE SESSION (menu de tags ouvert)</div>
+      <footer class="session-bar" style="position: static">
+        <div class="session-row">
+          <div class="selection-count">1 photo(s) sélectionnée(s)</div>
+        </div>
+
+        <div class="session-row session-row-fields">
+          <label class="field">
+            <span class="field-label">IPP</span>
+            <div class="field-with-button">
+              <input type="text" value="123456" />
+              <button type="button">Lire le code-barre</button>
+            </div>
+          </label>
+          <label class="field field-date">
+            <span class="field-label">Date</span>
+            <input type="date" value="2026-11-28" />
+          </label>
+        </div>
+
+        <div class="session-row session-row-tags">
+          <div class="field field-tags">
+            <span class="field-label">Dermatose</span>
+            <div class="tag-field">
+              <div class="tag-chips">
+                <span class="tag-chip">
+                  <span class="tag-chip-dot" style="background: #6b6b3f"></span>
+                  <span>Eczéma de contact</span>
+                  <button type="button" class="tag-chip-remove">&times;</button>
+                </span>
+              </div>
+              <input type="text" value="pso" readonly />
+              <ul class="tag-suggestions" style="position: static">
+                <li class="tag-suggestion">
+                  <span class="tag-suggestion-dot" style="background: #3e6e8e"></span>
+                  <span>Psoriasis</span>
+                </li>
+                <li class="tag-suggestion">
+                  <span class="tag-suggestion-dot" style="background: #3e6e8e"></span>
+                  <span>Psoriasis en gouttes</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+          <div class="field field-tags">
+            <span class="field-label">Localisation</span>
+            <div class="tag-field">
+              <div class="tag-chips">
+                <span class="tag-chip">
+                  <span class="tag-chip-dot" style="background: #7b5ca6"></span>
+                  <span>Avant-bras</span>
+                  <button type="button" class="tag-chip-remove">&times;</button>
+                </span>
+              </div>
+              <input type="text" placeholder="Rechercher ou ajouter une localisation…" />
+            </div>
+          </div>
+        </div>
+
+        <div class="session-row session-row-actions">
+          <button type="button">Voir le dossier de la session</button>
+          <button type="button" class="primary">Créer la session</button>
+        </div>
+      </footer>
+    </div>
+
+    <div class="canvas-section">
+      <div class="canvas-section-label">VISIONNEUSE DE DOSSIER</div>
+      <div style="padding: 24px; background: #ddd">
+        <div class="folder-viewer-panel" style="margin: 0 auto">
+          <div class="folder-viewer-header">
+            <span>Session : Eczéma de contact_Avant-bras_28-11-2026_123456</span>
+            <button type="button">Fermer</button>
+          </div>
+          <div class="folder-viewer-list">
+            <div class="folder-viewer-row">
+              <img src="" alt="" style="background: #b3c7e6" />
+              <span>IMG_20261128_0931.jpg</span>
+            </div>
+            <div class="folder-viewer-row is-directory">Sous-dossier éventuel</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="canvas-section">
+      <div class="canvas-section-label">NOTIFICATIONS</div>
+      <div style="padding: 20px; display: flex; gap: 16px; flex-wrap: wrap">
+        <div class="toast" style="position: static">Session créée : Eczéma de contact_Avant-bras_28-11-2026_123456 (3 photo(s)).</div>
+        <div class="toast error" style="position: static">Aucun code-barre lisible parmi les photos sélectionnées.</div>
+      </div>
+    </div>
+  </body>
+</html>
