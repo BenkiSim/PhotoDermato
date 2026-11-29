@@ -95,6 +95,21 @@ body {
   padding: 16px 28px;
 }
 
+.compat-note {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+  max-width: 760px;
+}
+
+.compat-note code {
+  font-family: "Courier New", monospace;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
 .folder-controls {
   display: flex;
   flex-wrap: wrap;
