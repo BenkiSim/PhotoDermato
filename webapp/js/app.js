@@ -113,10 +113,10 @@
     els["incoming-btn"].addEventListener("click", () => chooseFolder("incoming"));
     els["shared-btn"].addEventListener("click", () => chooseFolder("shared"));
     els["open-shared-btn"].addEventListener("click", () => {
-      if (state.sharedHandle) openFolderViewer(state.sharedHandle, "Dossier partagé — " + state.sharedHandle.name);
+      if (state.sharedHandle) openFolderViewer(state.sharedHandle, "Dossier partagé : " + state.sharedHandle.name);
     });
     els["open-last-session-btn"].addEventListener("click", () => {
-      if (state.lastSessionDir) openFolderViewer(state.lastSessionDir, "Session — " + state.lastSessionLabel);
+      if (state.lastSessionDir) openFolderViewer(state.lastSessionDir, "Session : " + state.lastSessionLabel);
     });
     els["folder-viewer-close"].addEventListener("click", closeFolderViewer);
     els["folder-viewer"].addEventListener("click", (e) => {
