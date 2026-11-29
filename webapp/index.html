@@ -7,23 +7,29 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header class="toolbar">
-      <div class="toolbar-title">
-        <h1>PhotoDermato</h1>
-        <span class="subtitle">Tri des photos &mdash; version web, socle minimal</span>
+    <header class="hero corner-dots">
+      <div class="hero-top">
+        <div class="hero-meta hero-meta-left">PHOTODERMATO &mdash; TRI DES PHOTOS</div>
+        <div class="hero-badge corner-dots">PD</div>
+        <div class="hero-meta hero-meta-right">100% LOCAL<br />AUCUNE DONN&Eacute;E EXTERNE</div>
       </div>
+      <h1 class="hero-title">PhotoDermato</h1>
+      <p class="hero-rule"><span>SOCLE WEB &mdash; AUCUNE INSTALLATION</span></p>
+    </header>
+
+    <div class="console">
       <p class="compat-note">
         Fonctionne avec Microsoft Edge et Google Chrome. Avec Brave, l'accès aux dossiers est désactivé par
         défaut : ouvrez <code>brave://flags</code>, cherchez « File System Access API », activez-la, puis
         redémarrez le navigateur.
       </p>
       <div class="folder-controls">
-        <div class="folder-slot">
+        <div class="folder-slot corner-dots">
           <span class="folder-label">Dossier entrant</span>
           <span class="folder-name" id="incoming-name">non choisi</span>
           <button id="incoming-btn" type="button">Choisir</button>
         </div>
-        <div class="folder-slot">
+        <div class="folder-slot corner-dots">
           <span class="folder-label">Dossier partagé</span>
           <span class="folder-name" id="shared-name">non choisi</span>
           <button id="shared-btn" type="button">Choisir</button>
@@ -31,7 +37,7 @@
         <button id="refresh-btn" type="button" disabled>Actualiser</button>
         <button id="burst-btn" type="button" disabled>Trouver une rafale (&plusmn;5 min)</button>
       </div>
-    </header>
+    </div>
 
     <main>
       <div id="placeholder" class="placeholder">
@@ -46,7 +52,7 @@
       </div>
 
       <div class="session-row session-row-fields">
-        <label class="field">
+        <label class="field corner-dots">
           <span class="field-label">IPP</span>
           <div class="field-with-button">
             <input id="ipp-input" type="text" placeholder="laisser vide si inconnu" autocomplete="off" />
@@ -54,14 +60,14 @@
           </div>
         </label>
 
-        <label class="field field-date">
+        <label class="field field-date corner-dots">
           <span class="field-label">Date</span>
           <input id="date-input" type="date" />
         </label>
       </div>
 
       <div class="session-row">
-        <div class="field field-tags">
+        <div class="field field-tags corner-dots">
           <span class="field-label">Tags (pathologie, localisation&hellip;)</span>
           <div class="tag-field" id="tag-field">
             <div class="tag-chips" id="tag-chips"></div>
