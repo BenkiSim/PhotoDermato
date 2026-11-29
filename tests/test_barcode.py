@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from PIL import Image
+
 from photodermato import barcode as barcode_module
 
 
@@ -15,6 +17,27 @@ def test_read_barcode_texts_decodes_leading_repeated_digits(make_barcode_photo):
     photo = make_barcode_photo("999888")
     texts = barcode_module.read_barcode_texts(photo)
     assert "999888" in texts
+
+
+def test_read_barcode_texts_decodes_high_resolution_photo(make_barcode_photo, tmp_path: Path):
+    # Simule une vraie photo de smartphone (12+ mégapixels) : certaines
+    # versions de zbar plantent nativement sur des images aussi grandes,
+    # d'où la réduction de taille avant lecture dans barcode.py.
+    small_photo = make_barcode_photo("246813579")
+    with Image.open(small_photo) as small_img:
+        # Le code-barre occupe une portion raisonnable du cadre, comme sur
+        # une vraie photo prise à distance normale (pas juste quelques
+        # dizaines de pixels perdus dans une image immense).
+        label = small_img.convert("RGB").resize(
+            (small_img.width * 6, small_img.height * 6), Image.NEAREST
+        )
+        big = Image.new("RGB", (4032, 3024), "white")
+        big.paste(label, (400, 1200))
+        big_path = tmp_path / "photo_haute_resolution.jpg"
+        big.save(big_path, "jpeg", quality=90)
+
+    texts = barcode_module.read_barcode_texts(big_path)
+    assert "246813579" in texts
 
 
 def test_read_barcode_texts_on_plain_photo_returns_empty(make_plain_photo):

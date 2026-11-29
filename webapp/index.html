@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PhotoDermato</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div class="hero-badge">PD</div>
+      <h1 class="hero-title">PhotoDermato</h1>
+    </header>
+
+    <div class="console">
+      <p class="compat-note">
+        Fonctionne avec Microsoft Edge et Google Chrome. Avec Brave, l'accès aux dossiers est désactivé par
+        défaut : ouvrez <code>brave://flags</code>, cherchez « File System Access API », activez-la, puis
+        redémarrez le navigateur.
+      </p>
+      <div class="folder-controls">
+        <div class="folder-slot">
+          <span class="folder-label">Dossier entrant</span>
+          <span class="folder-name" id="incoming-name">non choisi</span>
+          <button id="incoming-btn" type="button">Choisir</button>
+        </div>
+        <div class="folder-slot">
+          <span class="folder-label">Dossier partagé</span>
+          <span class="folder-name" id="shared-name">non choisi</span>
+          <button id="shared-btn" type="button">Choisir</button>
+          <button id="open-shared-btn" type="button" disabled>Ouvrir</button>
+        </div>
+        <button id="refresh-btn" type="button" disabled>Actualiser</button>
+        <button id="burst-btn" type="button" disabled>Trouver une rafale (&plusmn;5 min)</button>
+      </div>
+    </div>
+
+    <main>
+      <div id="placeholder" class="placeholder">
+        Choisissez d'abord le dossier entrant et le dossier partagé ci-dessus.
+      </div>
+      <div id="grid" class="grid" hidden></div>
+    </main>
+
+    <footer class="session-bar" id="session-bar" hidden>
+      <div class="session-row">
+        <div class="selection-count" id="selection-count">0 photo(s) sélectionnée(s)</div>
+      </div>
+
+      <div class="session-row session-row-fields">
+        <label class="field">
+          <span class="field-label">IPP</span>
+          <div class="field-with-button">
+            <input id="ipp-input" type="text" placeholder="laisser vide si inconnu" autocomplete="off" />
+            <button id="barcode-btn" type="button" disabled>Lire le code-barre</button>
+          </div>
+        </label>
+
+        <label class="field field-date">
+          <span class="field-label">Date</span>
+          <input id="date-input" type="date" />
+        </label>
+      </div>
+
+      <div class="session-row session-row-tags">
+        <div class="field field-tags">
+          <span class="field-label">Dermatose</span>
+          <div class="tag-field" id="tag-field-dermatose">
+            <div class="tag-chips" id="tag-chips-dermatose"></div>
+            <input
+              id="tag-search-input-dermatose"
+              type="text"
+              placeholder="Rechercher ou ajouter une dermatose&hellip;"
+              autocomplete="off"
+            />
+            <ul class="tag-suggestions" id="tag-suggestions-dermatose" hidden></ul>
+          </div>
+        </div>
+
+        <div class="field field-tags">
+          <span class="field-label">Localisation</span>
+          <div class="tag-field" id="tag-field-localisation">
+            <div class="tag-chips" id="tag-chips-localisation"></div>
+            <input
+              id="tag-search-input-localisation"
+              type="text"
+              placeholder="Rechercher ou ajouter une localisation&hellip;"
+              autocomplete="off"
+            />
+            <ul class="tag-suggestions" id="tag-suggestions-localisation" hidden></ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="session-row session-row-actions">
+        <button id="open-last-session-btn" type="button" disabled>Voir le dossier de la session</button>
+        <button id="create-session-btn" type="button" class="primary" disabled>Créer la session</button>
+      </div>
+    </footer>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <div id="folder-viewer" class="folder-viewer" hidden>
+      <div class="folder-viewer-panel">
+        <div class="folder-viewer-header">
+          <span id="folder-viewer-title">Dossier</span>
+          <button id="folder-viewer-close" type="button">Fermer</button>
+        </div>
+        <div id="folder-viewer-list" class="folder-viewer-list"></div>
+      </div>
+    </div>
+
+    <script src="js/naming.js"></script>
+    <script src="js/exif.js"></script>
+    <script src="js/storage.js"></script>
+    <script src="js/fs-utils.js"></script>
+    <script src="js/tags-data.js"></script>
+    <script src="js/tags.js"></script>
+    <script src="js/burst.js"></script>
+    <script src="js/vendor/zxing.min.js"></script>
+    <script src="js/barcode.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>

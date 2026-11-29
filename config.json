@@ -3,7 +3,6 @@
   "shared_folder": "./partage",
   "unidentified_subfolder": "_non_identifiees",
   "ipp_regex": "^(\\d+)$",
-  "session_window_minutes": 15,
   "poll_interval_seconds": 5,
   "stability_checks": 2,
   "image_extensions": [".jpg", ".jpeg", ".png", ".bmp", ".tiff"],

@@ -1,31 +1,82 @@
 from __future__ import annotations
 
 import logging
+import multiprocessing
 import re
 from pathlib import Path
 from typing import Optional
 
-from PIL import Image, ImageOps
-from pyzbar.pyzbar import decode as zbar_decode
-
 logger = logging.getLogger(__name__)
 
+_DECODE_TIMEOUT_SECONDS = 10
 
-def read_barcode_texts(path: Path) -> list[str]:
-    """Lit tous les codes-barres présents sur l'image. Une photo illisible
-    ou corrompue est journalisée et traitée comme "aucun code-barre",
-    sans lever d'exception (ne doit jamais bloquer le traitement des
-    autres photos)."""
+# Les photos de smartphone (12+ mégapixels) peuvent ralentir la lecture des
+# décodeurs de code-barres. Un code-barre reste parfaitement lisible à une
+# résolution bien plus modeste : on réduit l'image avant de la transmettre,
+# ce qui accélère la lecture.
+_MAX_SCAN_DIMENSION = 1600
+
+
+def _decode_worker(path_str: str, result_queue: "multiprocessing.Queue") -> None:
+    """Exécuté dans un processus séparé, par précaution : un décodeur de
+    code-barres natif pourrait planter sur une image inattendue (déjà
+    observé avec zbar sur certaines photos macOS), et un tel plantage ne
+    doit jamais tuer l'application principale, seulement cette tentative de
+    lecture."""
     try:
-        with Image.open(path) as img:
+        import zxingcpp
+        from PIL import Image, ImageOps
+
+        with Image.open(path_str) as img:
             img = ImageOps.exif_transpose(img)
             if img.mode != "L":
                 img = img.convert("L")
-            results = zbar_decode(img)
-            return [r.data.decode("utf-8", errors="ignore") for r in results]
+            if max(img.width, img.height) > _MAX_SCAN_DIMENSION:
+                img.thumbnail((_MAX_SCAN_DIMENSION, _MAX_SCAN_DIMENSION), Image.LANCZOS)
+            results = zxingcpp.read_barcodes(img)
+            texts = [r.text for r in results]
+        result_queue.put(("ok", texts))
     except Exception as exc:
-        logger.warning("Photo illisible ou corrompue, lecture du code-barre ignorée pour %s : %s", path, exc)
+        result_queue.put(("error", str(exc)))
+
+
+def read_barcode_texts(path: Path) -> list[str]:
+    """Lit tous les codes-barres présents sur l'image. Une photo illisible,
+    corrompue, ou qui fait planter le décodeur natif, est journalisée
+    et traitée comme "aucun code-barre", sans jamais bloquer le traitement
+    des autres photos ni l'application elle-même."""
+    ctx = multiprocessing.get_context("spawn")
+    result_queue: "multiprocessing.Queue" = ctx.Queue()
+    process = ctx.Process(target=_decode_worker, args=(str(path), result_queue))
+    process.start()
+    process.join(_DECODE_TIMEOUT_SECONDS)
+
+    if process.is_alive():
+        logger.warning("Lecture du code-barre trop longue, abandon pour %s", path)
+        process.terminate()
+        process.join()
         return []
+
+    if process.exitcode != 0:
+        logger.warning(
+            "La lecture du code-barre a échoué anormalement (code retour %s) pour %s, "
+            "traitée comme non lisible.",
+            process.exitcode,
+            path,
+        )
+        return []
+
+    try:
+        status, payload = result_queue.get_nowait()
+    except Exception:
+        logger.warning("Aucun résultat de lecture du code-barre pour %s", path)
+        return []
+
+    if status == "error":
+        logger.warning("Photo illisible ou corrompue, lecture du code-barre ignorée pour %s : %s", path, payload)
+        return []
+
+    return payload
 
 
 def extract_ipp(texts: list[str], pattern: str) -> Optional[str]:
